@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guarded Classroom</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/web/style.css">
+  <script>
+    window.MathJax = { svg: { fontCache: "none" }, startup: { typeset: false } };
+  </script>
+  <script defer src="/web/vendor/mathjax/tex-svg.js"></script>
+  <script type="importmap">
+    { "imports": {
+        "three": "/web/vendor/three/three.module.js",
+        "three/addons/": "/web/vendor/three/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div id="status" class="pill">Loading classroom…</div>
+  <div id="teacherTag" class="tag"><span id="teacherName"></span></div>
+  <div id="subtitle" class="subtitle hidden"></div>
+  <div id="heard" class="heard hidden"></div>
+
+  <div id="start" class="panel wide">
+    <h1>Guarded Classroom</h1>
+    <p>Choose your teacher and a lesson. The AI teacher listens, stops when interrupted and explains on the board, while a human teacher supervises from the console.</p>
+    <div id="picker" class="picker"></div>
+    <div class="row">
+      <label>Lesson <select id="lesson"></select></label>
+      <button id="startBtn" class="primary">Start lesson</button>
+    </div>
+    <p class="small">Allow microphone access. Chrome or Edge recommended (Edge has the most natural regional voices). Teacher console: <a href="/console" target="_blank">/console</a></p>
+  </div>
+
+  <div id="switcher" class="panel wide hidden">
+    <div class="row"><h2>Change teacher</h2><button id="closeSwitcher">Close</button></div>
+    <div id="pickerLive" class="picker"></div>
+  </div>
+
+  <div id="controls" class="controls hidden">
+    <button id="lostBtn" class="lost">I'm lost</button>
+    <button id="micBtn" title="Microphone">Mic on</button>
+    <form id="askForm"><input id="askInput" placeholder="Type a question (no mic needed)…" autocomplete="off"></form>
+    <button id="teacherBtn" title="Change teacher">Teacher</button>
+    <button id="fsBtn" title="Fullscreen">⛶</button>
+  </div>
+
+  <script type="module" src="/web/js/app.js"></script>
+</body>
+</html>

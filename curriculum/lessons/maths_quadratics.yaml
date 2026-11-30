@@ -1,0 +1,90 @@
+id: maths-quadratics-01
+title: Solving quadratic equations by factorising
+subject: mathematics
+grade: 9
+objective: Solve quadratic equations of the form x squared plus b x plus c equals zero by factorising into two brackets and setting each bracket equal to zero to find the roots.
+
+segments:
+  - id: s1
+    say: >
+      Good morning, everyone. Today we are going to solve quadratic equations by factorising.
+      A quadratic equation has an x squared term, like x squared minus five x plus six equals zero.
+    board:
+      - {tool: board.equation, args: {latex: "x^2 - 5x + 6 = 0", x: 0.05, y: 0.22}}
+  - id: s2
+    say: >
+      To factorise, we look for two numbers that multiply to give six and add to give minus five.
+      Those numbers are minus two and minus three.
+    board:
+      - {tool: board.text, args: {text: "Multiply to +6, add to -5:  (-2) and (-3)", x: 0.05, y: 0.40, size: 0.05}}
+  - id: s3
+    say: >
+      So the equation becomes x minus two, times x minus three, equals zero.
+      If two things multiply to give zero, one of them must be zero.
+      So x minus two equals zero, or x minus three equals zero. That gives x equals two or x equals three.
+    board:
+      - {tool: board.steps, args: {lines: ["x^2 - 5x + 6 = 0", "(x - 2)(x - 3) = 0", "x = 2, x = 3"], x: 0.05, y: 0.58}}
+  - id: s4
+    say: >
+      These values are called the roots. On a graph, the roots are where the curve crosses the x axis.
+    board:
+      - {tool: board.clear, args: {}}
+      - {tool: board.title, args: {text: "Roots are where the curve crosses the x-axis"}}
+      - {tool: board.plot, args: {expr: "x^2 - 5x + 6", xmin: -0.5, xmax: 5.5}}
+  - id: s5
+    say: >
+      Let's do one more together. For x squared minus seven x plus twelve equals zero,
+      think of two numbers that multiply to twelve and add to minus seven.
+
+alternatives:
+  s2:
+    say: >
+      Think of it like a puzzle. Write down every pair of numbers that multiply to six:
+      one and six, two and three, and their negatives. Now check which pair adds up to minus five.
+      Only minus two and minus three work.
+    board:
+      - {tool: board.clear, args: {}}
+      - {tool: board.title, args: {text: "Factor pairs of 6"}}
+      - {tool: board.text, args: {text: "1 x 6  -> 1 + 6 = 7", x: 0.08, y: 0.30, size: 0.05}}
+      - {tool: board.text, args: {text: "2 x 3  -> 2 + 3 = 5", x: 0.08, y: 0.44, size: 0.05}}
+      - {tool: board.text, args: {text: "(-1) x (-6) -> -7", x: 0.08, y: 0.58, size: 0.05}}
+      - {tool: board.text, args: {text: "(-2) x (-3) -> -5   <- this one", x: 0.08, y: 0.72, size: 0.05, color: "#c0392b"}}
+  s3:
+    say: >
+      Here is another way to see it. If I tell you a times b equals zero, at least one of a or b has to be zero.
+      Our two brackets are a and b. So either x minus two is zero, which means x is two,
+      or x minus three is zero, which means x is three. You can check: two squared minus ten plus six is zero.
+    board:
+      - {tool: board.clear, args: {}}
+      - {tool: board.title, args: {text: "If a x b = 0, then a = 0 or b = 0"}}
+      - {tool: board.steps, args: {lines: ["(x - 2)(x - 3) = 0", "x - 2 = 0", "x = 2"], x: 0.05, y: 0.3}}
+      - {tool: board.text, args: {text: "or  x - 3 = 0  ->  x = 3", x: 0.05, y: 0.75, size: 0.05}}
+  s4:
+    say: >
+      Look at the curve. Where it touches the x axis, the height y is zero, which is exactly what our equation asks for.
+      It crosses at two and at three, the same answers we found by factorising.
+    board:
+      - {tool: board.plot, args: {expr: "x^2 - 5x + 6", xmin: 0, xmax: 5}}
+
+checks:
+  - after: s5
+    question: What are the two solutions of x squared minus seven x plus twelve equals zero?
+    answer: ["3", "4"]
+    praise: Yes! Three and four multiply to twelve and add to seven, so x equals three or x equals four.
+    hint: Not quite. Which two numbers multiply to twelve and add to minus seven? Try three and four, with signs.
+
+faq:
+  - q: why do we set each bracket equal to zero
+    a: Because if two numbers multiply to give zero, one of them has to be zero. So one bracket must be zero.
+  - q: what is a root
+    a: A root is a value of x that makes the equation true. On the graph, it is where the curve crosses the x axis.
+    board:
+      - {tool: board.plot, args: {expr: "x^2 - 5x + 6", xmin: -0.5, xmax: 5.5}}
+  - q: what if the numbers don't factorise
+    a: Some quadratics don't factorise with whole numbers. Then we use the quadratic formula, which we'll learn next lesson.
+  - q: why minus two and minus three and not plus
+    a: Because they must add to minus five. Two negatives multiply to a positive six and add to a negative five.
+  - q: how do I check my answer
+    a: Put your answer back into the equation. For x equals two, two squared minus ten plus six is zero, so it works.
+    board:
+      - {tool: board.steps, args: {lines: ["x^2 - 5x + 6 = 0", "(x - 2)(x - 3) = 0"], x: 0.05, y: 0.3}}

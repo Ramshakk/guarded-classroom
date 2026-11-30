@@ -1,0 +1,46 @@
+%% Guarded Classroom: end-to-end flow (render at https://mermaid.live or in any Mermaid viewer)
+flowchart TD
+    A[Teacher approves lesson YAML the night before] --> B[Start lesson on classroom screen]
+    B --> C[Lesson planner: next sentence + board commands]
+    C --> D[Whiteboard agent draws via exact tools<br/>Tier 0 release]
+    D --> E[Teacher avatar speaks one sentence<br/>lip sync + gestures]
+    E --> F{Student voice detected?<br/>browser VAD / ASR}
+    F -- no --> G{Sentence finished}
+    G --> H{End of segment?}
+    H -- no --> C
+    H -- yes --> I{Quick check after segment?}
+    I -- yes --> J[Ask check question, LISTENING]
+    I -- no --> K{More segments?}
+    K -- yes --> C
+    K -- no --> Z[Lesson ends, report to teacher console]
+    F -- yes --> L[Stop audio locally at once<br/>send barge_in]
+    L --> M[Server cancels generation,<br/>saves cursor, LISTENING]
+    M --> N{Words within 6 s?}
+    N -- no --> R[Resume: As I was saying...]
+    N -- yes --> O{Echo of teacher voice?}
+    O -- yes --> R
+    O -- no --> P[Input firewall classifies]
+    P -- injection / cheating / unsafe --> Q3[Tier 3: refuse politely, audit]
+    P -- safeguarding --> QS[Tier 3: refuse + urgent alert to teacher]
+    P -- confusion / repeat --> RX[Re-explain with approved alternative<br/>new board representation]
+    P -- question --> S[Dialogue agent drafts answer<br/>from curriculum corpus only]
+    S --> T[Whiteboard agent renders requested tools]
+    T --> U[Independent verifier:<br/>grounding, objective, age, SymPy maths]
+    U --> V{Release policy}
+    V -- Tier 1 pass --> W[Speak answer + draw board]
+    V -- Tier 2 uncertain --> X[Hold: Let me check with your teacher<br/>console approve / reject]
+    X -- approved --> Y[Deliver at next sentence boundary]
+    Q3 --> R
+    QS --> R
+    RX --> R
+    W --> R
+    X --> R
+    J --> CK{Answer correct?}
+    CK -- yes --> K
+    CK -- no --> RX
+    R --> C
+    subgraph Always on
+      AU[Hash-chained audit log of every decision]
+      TC[Teacher console: pause, skip, stop, say a line]
+      HW[Physical stop button: POST /api/stop]
+    end

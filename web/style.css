@@ -1,0 +1,72 @@
+@font-face { font-family: "Patrick Hand"; src: url("/web/vendor/fonts/patrick-hand-latin-400-normal.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Inter"; font-weight: 400; src: url("/web/vendor/fonts/inter-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 600; src: url("/web/vendor/fonts/inter-latin-600-normal.woff2") format("woff2"); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; font-family: Inter, system-ui, sans-serif; }
+#scene { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+
+.pill {
+  position: fixed; top: 18px; left: 18px; padding: 8px 16px; border-radius: 999px;
+  background: rgba(15, 23, 42, .78); color: #fff; font-weight: 600; font-size: 15px; letter-spacing: .02em;
+  backdrop-filter: blur(6px); transition: background .2s;
+}
+.pill.TEACHING { background: rgba(37, 99, 235, .85); }
+.pill.LISTENING { background: rgba(22, 163, 74, .9); }
+.pill.THINKING { background: rgba(217, 119, 6, .9); }
+.pill.ANSWERING { background: rgba(124, 58, 237, .88); }
+.pill.PAUSED, .pill.ENDED { background: rgba(71, 85, 105, .9); }
+
+.subtitle {
+  position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: min(980px, 88vw);
+  padding: 12px 22px; border-radius: 14px; background: rgba(15, 23, 42, .78); color: #fff;
+  font-size: clamp(16px, 2.1vw, 26px); line-height: 1.35; text-align: center;
+}
+.heard {
+  position: fixed; right: 18px; top: 18px; max-width: 40vw; padding: 8px 14px; border-radius: 12px;
+  background: rgba(22, 163, 74, .88); color: #fff; font-size: 15px;
+}
+.hidden { display: none !important; }
+
+.panel {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(520px, 92vw);
+  padding: 28px 30px; border-radius: 18px; background: rgba(255, 255, 255, .96); color: #0f172a;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .35);
+}
+.panel h1 { margin: 0 0 8px; font-size: 26px; }
+.panel p { margin: 0 0 16px; color: #334155; line-height: 1.45; }
+.panel label { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; font-weight: 600; }
+.panel select { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 15px; }
+.small { font-size: 13px; }
+
+button { font: inherit; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; background: #e2e8f0; color: #0f172a; font-weight: 600; }
+button.primary { background: #2563eb; color: #fff; width: 100%; padding: 12px; font-size: 16px; }
+button.lost { background: #f59e0b; color: #1f2937; }
+button.off { background: #fecaca; }
+
+.controls {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
+  padding: 10px; border-radius: 16px; background: rgba(15, 23, 42, .7); backdrop-filter: blur(6px);
+}
+.controls input { width: min(420px, 40vw); padding: 10px 12px; border-radius: 10px; border: 0; font-size: 15px; }
+
+/* ---------- teacher picker ---------- */
+.panel.wide { width: min(980px, 94vw); max-height: 92vh; overflow-y: auto; }
+.panel h2 { margin: 0; font-size: 20px; }
+.row { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 14px 0 6px; }
+.row label { flex: 1; margin: 0; }
+.row .primary { width: auto; padding: 12px 26px; }
+.picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+.tcard {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px 8px; border-radius: 12px;
+  background: #f1f5f9; border: 2px solid transparent; font-weight: 400; cursor: pointer; transition: transform .12s, border-color .12s;
+}
+.tcard:hover { transform: translateY(-2px); }
+.tcard.on { border-color: #2563eb; background: #eff6ff; }
+.tcard img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 9px; background: #cbd5e1; }
+.tname { font-size: 12.5px; font-weight: 600; line-height: 1.2; text-align: center; color: #0f172a; }
+.tbg { font-size: 11.5px; color: #64748b; text-align: center; }
+.tag {
+  position: fixed; top: 18px; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px;
+  background: rgba(15, 23, 42, .6); color: #fff; font-size: 14px; font-weight: 600;
+}
+.tag:empty { display: none; }

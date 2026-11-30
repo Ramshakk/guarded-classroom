@@ -1,0 +1,112 @@
+"""LLM provider abstraction.
+
+Providers: offline (no network, deterministic, for demos and tests),
+anthropic, openai, bedrock, ollama. Pick one in config.yaml or with env vars:
+    LLM_PROVIDER=anthropic  LLM_MODEL=claude-sonnet-5-5  ANTHROPIC_API_KEY=...
+Every provider returns plain text; agents ask for JSON and parse it.
+"""
+import asyncio
+import json
+import os
+import re
+from typing import Dict, List, Optional
+
+import httpx
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+class LLMClient:
+    def __init__(self, provider: str = "offline", model: str = "", temperature: float = 0.3,
+                 timeout: float = 20.0, offline_answerer=None):
+        self.provider = os.getenv("LLM_PROVIDER", provider)
+        self.model = os.getenv("LLM_MODEL", model)
+        self.temperature = temperature
+        self.timeout = timeout
+        self.offline_answerer = offline_answerer
+
+    async def complete(self, system: str, messages: List[Dict[str, str]], max_tokens: int = 500) -> str:
+        fn = getattr(self, f"_{self.provider}", None)
+        if fn is None:
+            raise LLMError(f"unknown provider {self.provider}")
+        return await fn(system, messages, max_tokens)
+
+    # -- offline -------------------------------------------------------------
+    async def _offline(self, system, messages, max_tokens):
+        await asyncio.sleep(0.05)  # behave like an async call so cancellation paths are exercised
+        if self.offline_answerer is None:
+            return json.dumps({"say": "Let's ask your teacher about that.", "board": [], "needs_teacher": True})
+        return json.dumps(self.offline_answerer(system, messages))
+
+    # -- Anthropic -------------------------------------------------------------
+    async def _anthropic(self, system, messages, max_tokens):
+        key = os.getenv("ANTHROPIC_API_KEY")
+        if not key:
+            raise LLMError("ANTHROPIC_API_KEY not set")
+        async with httpx.AsyncClient(timeout=self.timeout) as c:
+            r = await c.post("https://api.anthropic.com/v1/messages",
+                             headers={"x-api-key": key, "anthropic-version": "2023-06-01",
+                                      "content-type": "application/json"},
+                             json={"model": self.model or "claude-sonnet-5-5", "max_tokens": max_tokens,
+                                   "temperature": self.temperature, "system": system, "messages": messages})
+            r.raise_for_status()
+            return "".join(b.get("text", "") for b in r.json()["content"])
+
+    # -- OpenAI-compatible ---------------------------------------------------------
+    async def _openai(self, system, messages, max_tokens):
+        key = os.getenv("OPENAI_API_KEY")
+        base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        if not key:
+            raise LLMError("OPENAI_API_KEY not set")
+        if not self.model:
+            raise LLMError("set LLM_MODEL for the openai provider")
+        async with httpx.AsyncClient(timeout=self.timeout) as c:
+            r = await c.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {key}"},
+                             json={"model": self.model, "max_tokens": max_tokens, "temperature": self.temperature,
+                                   "messages": [{"role": "system", "content": system}] + messages})
+            r.raise_for_status()
+            return r.json()["choices"][0]["message"]["content"]
+
+    # -- AWS Bedrock (Converse API) --------------------------------------------------
+    async def _bedrock(self, system, messages, max_tokens):
+        try:
+            import boto3
+        except ImportError as exc:
+            raise LLMError("pip install boto3 for the bedrock provider") from exc
+        if not self.model:
+            raise LLMError("set LLM_MODEL to a Bedrock model id")
+        client = boto3.client("bedrock-runtime", region_name=os.getenv("AWS_REGION", "us-east-1"))
+
+        def call():
+            out = client.converse(
+                modelId=self.model, system=[{"text": system}],
+                messages=[{"role": m["role"], "content": [{"text": m["content"]}]} for m in messages],
+                inferenceConfig={"maxTokens": max_tokens, "temperature": self.temperature})
+            return "".join(p.get("text", "") for p in out["output"]["message"]["content"])
+        return await asyncio.to_thread(call)
+
+    # -- Ollama (local) -----------------------------------------------------------
+    async def _ollama(self, system, messages, max_tokens):
+        base = os.getenv("OLLAMA_URL", "http://localhost:11434")
+        async with httpx.AsyncClient(timeout=self.timeout) as c:
+            r = await c.post(f"{base}/api/chat", json={
+                "model": self.model or "llama3.1", "stream": False, "format": "json",
+                "options": {"temperature": self.temperature, "num_predict": max_tokens},
+                "messages": [{"role": "system", "content": system}] + messages})
+            r.raise_for_status()
+            return r.json()["message"]["content"]
+
+
+def parse_json(text: str) -> Optional[dict]:
+    """Extract the first JSON object from model output."""
+    if not text:
+        return None
+    m = re.search(r"\{.*\}", text, flags=re.DOTALL)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return None

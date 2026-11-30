@@ -1,0 +1,23 @@
+# core server
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pyyaml>=6.0
+sympy>=1.12
+numpy>=1.26
+scikit-learn>=1.4
+httpx>=0.27
+
+# tests
+pytest>=8
+pytest-asyncio>=0.23
+
+# optional: Blender as a Python module (or use the Blender app instead)
+# bpy
+
+# optional: server speech mode (speech.mode: server)
+# faster-whisper
+# webrtcvad-wheels
+# piper-tts
+
+# optional: AWS Bedrock provider
+# boto3

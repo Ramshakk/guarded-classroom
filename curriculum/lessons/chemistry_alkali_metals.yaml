@@ -1,0 +1,46 @@
+id: chemistry-alkali-01
+title: Alkali metals and water
+subject: chemistry
+grade: 9
+objective: Describe the reaction of sodium with water, producing sodium hydroxide and hydrogen gas, and explain that alkali metals react because they lose one outer electron easily.
+
+segments:
+  - id: s1
+    say: >
+      Today's topic is the alkali metals, the first column of the periodic table. Lithium, sodium and potassium are all alkali metals.
+    board:
+      - {tool: board.title, args: {text: "Group 1: the alkali metals"}}
+  - id: s2
+    say: >
+      When sodium touches water, it reacts quickly. It fizzes, moves around on the surface and releases heat.
+      Let's look at what happens to the atoms.
+    board:
+      - {tool: board.reaction, args: {name: sodium_water}}
+  - id: s3
+    say: >
+      The products are sodium hydroxide, which makes the water alkaline, and hydrogen gas, which is the fizzing you see.
+      Sodium reacts because it gives away its single outer electron very easily.
+
+alternatives:
+  s3:
+    say: >
+      Think of sodium as holding one electron very loosely, like a coin about to fall out of a pocket.
+      Water takes that electron. What is left behind becomes sodium hydroxide, and the hydrogen escapes as bubbles.
+    board:
+      - {tool: board.reaction, args: {name: sodium_water}}
+
+checks:
+  - after: s3
+    question: Which gas is released when sodium reacts with water?
+    answer: ["hydrogen"]
+    match: words
+    praise: That's right, hydrogen gas.
+    hint: It is the lightest gas, and its symbol is H.
+
+faq:
+  - q: why does sodium float
+    a: Sodium is less dense than water, so it floats while it reacts.
+  - q: is potassium more reactive
+    a: Yes. Going down group one, the outer electron is further from the nucleus, so it is lost more easily and the reaction is faster.
+  - q: what makes the water alkaline
+    a: Sodium hydroxide dissolves in the water, and sodium hydroxide is an alkali.

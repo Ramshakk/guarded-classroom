@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teacher console · Guarded Classroom</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/web/style.css">
+  <style>
+    body { margin: 0; overflow: auto; height: auto; font-family: Inter, system-ui, sans-serif; background: #f1f5f9; color: #0f172a; }
+    header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; background: #0f172a; color: #fff; }
+    header h1 { font-size: 18px; margin: 0; flex: 1; }
+    #state { padding: 4px 12px; border-radius: 999px; background: #334155; font-weight: 600; font-size: 14px; }
+    main { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; padding: 16px; }
+    section { background: #fff; border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    h2 { font-size: 15px; margin: 0 0 10px; color: #334155; }
+    button { font: inherit; border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer; font-weight: 600; background: #e2e8f0; }
+    .stop { background: #dc2626; color: #fff; font-size: 16px; padding: 12px 22px; }
+    .ok { background: #16a34a; color: #fff; } .no { background: #f87171; color: #fff; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    #transcript, #audit { height: 46vh; overflow-y: auto; font-size: 14px; }
+    .line { padding: 6px 0; border-bottom: 1px solid #f1f5f9; }
+    .who { font-weight: 600; margin-right: 6px; }
+    .Student .who { color: #15803d; } .AI .who { color: #1d4ed8; }
+    .hold { border: 2px solid #f59e0b; border-radius: 12px; padding: 10px; margin-bottom: 10px; background: #fffbeb; }
+    .alert { border: 2px solid #dc2626; background: #fef2f2; border-radius: 12px; padding: 10px; margin-bottom: 10px; font-weight: 600; }
+    .rec { font-family: ui-monospace, monospace; font-size: 12px; padding: 3px 0; border-bottom: 1px dashed #e2e8f0; }
+    .tier3 { color: #b91c1c; } .tier2 { color: #b45309; } .tier1 { color: #15803d; }
+    form { display: flex; gap: 8px; margin-top: 10px; } input { flex: 1; padding: 9px; border-radius: 9px; border: 1px solid #cbd5e1; }
+    pre { white-space: pre-wrap; font-size: 12px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1 id="title">Teacher console</h1>
+  <span id="state">no class</span>
+  <button class="stop" id="stop">STOP</button>
+</header>
+<main>
+  <div>
+    <section>
+      <h2>Controls</h2>
+      <div class="controls">
+        <button data-cmd="pause">Pause</button>
+        <button data-cmd="resume">Resume</button>
+        <button data-cmd="skip">Skip segment</button>
+      </div>
+      <form id="sayForm"><input id="sayInput" placeholder="Type a line for the AI teacher to say next…"><button>Queue</button></form>
+    </section>
+    <section style="margin-top:16px"><h2>Needs your decision</h2><div id="alerts"></div><div id="holds"><p style="color:#64748b">Nothing waiting.</p></div></section>
+    <section style="margin-top:16px"><h2>Live transcript</h2><div id="transcript"></div></section>
+  </div>
+  <div>
+    <section><h2>Audit log (hash-chained)</h2><div id="audit"></div></section>
+    <section style="margin-top:16px"><h2>Lesson report</h2><pre id="summary">Appears when the lesson ends.</pre></section>
+  </div>
+</main>
+<script>
+const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/console`);
+const send = (m) => ws.send(JSON.stringify(m));
+const el = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+document.querySelectorAll("[data-cmd]").forEach((b) => b.onclick = () => send({ type: b.dataset.cmd }));
+el("stop").onclick = () => send({ type: "stop" });
+el("sayForm").onsubmit = (e) => { e.preventDefault(); const t = el("sayInput").value.trim(); if (t) send({ type: "say", text: t }); el("sayInput").value = ""; };
+
+function addLine(container, html, cls = "") {
+  const d = document.createElement("div"); d.className = cls; d.innerHTML = html;
+  container.appendChild(d); container.scrollTop = container.scrollHeight;
+  while (container.children.length > 400) container.firstChild.remove();
+}
+
+ws.onmessage = (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.type === "session") el("title").textContent = `Teacher console · ${m.lesson}`;
+  if (m.type === "state") el("state").textContent = m.state;
+  if (m.type === "transcript") addLine(el("transcript"), `<span class="who">${esc(m.who)}</span>${esc(m.text)}`, `line ${m.who.split(" ")[0]}`);
+  if (m.type === "alert") addLine(el("alerts"), `⚠ ${esc(m.text)}<br><small>"${esc(m.utterance)}"</small>`, "alert");
+  if (m.type === "signal") addLine(el("transcript"), `<em>Student pressed "I'm lost" (confusion ${m.score})</em>`, "line");
+  if (m.type === "hold") {
+    if (el("holds").querySelector("p")) el("holds").innerHTML = "";
+    const d = document.createElement("div"); d.className = "hold"; d.id = `hold-${m.hold_id}`;
+    d.innerHTML = `<b>Question:</b> ${esc(m.question)}<br><b>Draft answer:</b> ${esc(m.say || "(none)")}<br>
+      <small>Held because: ${esc(m.reason)}</small><br><br>
+      <button class="ok">Approve: say it</button> <button class="no">Reject: I'll answer</button>`;
+    d.querySelector(".ok").onclick = () => { send({ type: "approve", hold_id: m.hold_id }); d.remove(); };
+    d.querySelector(".no").onclick = () => { send({ type: "reject", hold_id: m.hold_id }); d.remove(); };
+    el("holds").appendChild(d);
+  }
+  if (m.type === "audit") {
+    const r = m.record, tier = r.detail && r.detail.tier !== undefined ? `tier${r.detail.tier}` : "";
+    addLine(el("audit"), `${new Date(r.ts * 1000).toLocaleTimeString()} <b>${esc(r.actor)}</b> ${esc(r.action)} ${esc(JSON.stringify(r.detail)).slice(0, 180)} <span style="color:#94a3b8">#${r.hash.slice(0, 8)}</span>`, `rec ${tier}`);
+  }
+  if (m.type === "summary") el("summary").textContent = JSON.stringify(m.summary, null, 2);
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+id: physics-projectiles-01
+title: Projectile motion
+subject: physics
+grade: 10
+objective: Explain that a projectile moves at constant horizontal velocity while gravity accelerates it downward, producing a parabolic path, and that the range depends on launch speed and angle.
+
+segments:
+  - id: s1
+    say: >
+      Today we are looking at projectiles. A projectile is any object that is thrown or launched and then moves under gravity alone, like a football or a ball from a cannon.
+    board:
+      - {tool: board.title, args: {text: "Projectile motion"}}
+  - id: s2
+    say: >
+      Here is a ball launched at twenty metres per second at forty five degrees.
+      Watch the path. Sideways, it keeps a steady speed. Upwards, gravity slows it, stops it, then pulls it back down.
+    board:
+      - {tool: board.projectile, args: {speed: 20, angle_deg: 45}}
+  - id: s3
+    say: >
+      That curved path is called a parabola. If we launch at a lower angle, the ball stays lower and lands sooner.
+    board:
+      - {tool: board.projectile, args: {speed: 20, angle_deg: 25}}
+  - id: s4
+    say: >
+      Without air resistance, forty five degrees gives the longest range for a given speed.
+
+alternatives:
+  s2:
+    say: >
+      Imagine two things happening at the same time. A cart rolling along the floor at a steady speed, and a ball dropped straight down.
+      A projectile does both together. That is why the path curves.
+    board:
+      - {tool: board.clear, args: {}}
+      - {tool: board.title, args: {text: "Steady sideways + falling down = curve"}}
+      - {tool: board.projectile, args: {speed: 15, angle_deg: 45}}
+
+checks:
+  - after: s4
+    question: Which launch angle gives the longest range when there is no air resistance?
+    answer: ["45"]
+    praise: Correct. Forty five degrees gives the longest range.
+    hint: Think back to the comparison on the board. It is halfway between flat and straight up.
+
+faq:
+  - q: why does the ball slow down going up
+    a: Gravity pulls down on the ball the whole time, so its upward speed falls by about ten metres per second every second.
+  - q: does the horizontal speed change
+    a: Not if we ignore air resistance. Nothing pushes or pulls sideways, so the sideways speed stays the same.
+  - q: what is a parabola
+    a: A parabola is the curved shape a projectile follows. It is symmetrical, so going up looks like coming down.

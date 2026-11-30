@@ -1,0 +1,17 @@
+{
+  "Baked_shell": {
+    "lightmap": "lightmaps/shell.png",
+    "scale": 2.0
+  },
+  "Baked_furniture": {
+    "lightmap": "lightmaps/furniture.png",
+    "scale": 2.0
+  },
+  "Baked_board": {
+    "lightmap": "lightmaps/board.png",
+    "scale": 2.0
+  },
+  "Baked_emit": {
+    "emissive": true
+  }
+}

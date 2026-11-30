@@ -1,0 +1,36 @@
+# Guarded Classroom configuration
+
+classroom:
+  default_lesson: maths_quadratics.yaml
+
+llm:
+  # offline   : no network, answers from the lesson FAQ and notes (demo/testing)
+  # anthropic : set ANTHROPIC_API_KEY
+  # openai    : set OPENAI_API_KEY and model (any OpenAI-compatible endpoint via OPENAI_BASE_URL)
+  # bedrock   : set AWS credentials, AWS_REGION and a Bedrock model id
+  # ollama    : local models, OLLAMA_URL
+  # Env vars LLM_PROVIDER and LLM_MODEL override these two lines.
+  provider: offline
+  model: ""
+  temperature: 0.3
+
+speech:
+  # browser : Web Speech API recognition + speechSynthesis (Chrome/Edge). Zero setup.
+  # server  : faster-whisper ASR + Piper TTS on the edge computer (classroom deployment).
+  mode: browser
+  barge_timeout_s: 6.0          # resume the lesson if an interruption produces no words
+  echo_guard: true              # ignore transcripts that match the teacher's own speech
+  browser_vad:
+    threshold_db: -42           # mic level that counts as voice while the teacher is silent
+    threshold_db_while_talking: -30   # stricter while the teacher speaks (speaker bleed)
+    min_voiced_ms: 220          # sustained voice needed to trigger a barge-in
+  asr_model: small.en
+  tts_voice: null               # path to a Piper .onnx voice for server mode
+
+control:
+  min_grounding: 0.45           # share of content words found in the approved notes
+  min_on_objective: 0.10
+  confusion_threshold: 0.8
+
+audit:
+  path: data/audit.jsonl

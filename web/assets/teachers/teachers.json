@@ -1,0 +1,234 @@
+[
+ {
+  "id": "emily",
+  "name": "Ms Emily Clarke",
+  "background": "British",
+  "gender": "female",
+  "voice": {
+   "langs": [
+    "en-GB"
+   ],
+   "gender": "female"
+  },
+  "hair": "bob"
+ },
+ {
+  "id": "james",
+  "name": "Mr James Hughes",
+  "background": "British",
+  "gender": "male",
+  "voice": {
+   "langs": [
+    "en-GB"
+   ],
+   "gender": "male"
+  },
+  "hair": "short"
+ },
+ {
+  "id": "sarah",
+  "name": "Ms Sarah Miller",
+  "background": "American",
+  "gender": "female",
+  "voice": {
+   "langs": [
+    "en-US"
+   ],
+   "gender": "female"
+  },
+  "hair": "long"
+ },
+ {
+  "id": "marcus",
+  "name": "Mr Marcus Johnson",
+  "background": "American",
+  "gender": "male",
+  "voice": {
+   "langs": [
+    "en-US"
+   ],
+   "gender": "male"
+  },
+  "hair": "buzz"
+ },
+ {
+  "id": "lucia",
+  "name": "Ms Lucía Fernández",
+  "background": "European (Spanish)",
+  "gender": "female",
+  "voice": {
+   "langs": [
+    "en-GB",
+    "en-IE"
+   ],
+   "gender": "female"
+  },
+  "hair": "long"
+ },
+ {
+  "id": "mateo",
+  "name": "Mr Mateo García",
+  "background": "European (Spanish)",
+  "gender": "male",
+  "voice": {
+   "langs": [
+    "en-GB",
+    "en-IE"
+   ],
+   "gender": "male"
+  },
+  "hair": "short"
+ },
+ {
+  "id": "lina",
+  "name": "Ms Li Na",
+  "background": "Chinese",
+  "gender": "female",
+  "voice": {
+   "langs": [
+    "en-HK",
+    "en-SG",
+    "en-GB"
+   ],
+   "gender": "female"
+  },
+  "hair": "long"
+ },
+ {
+  "id": "wangwei",
+  "name": "Mr Wang Wei",
+  "background": "Chinese",
+  "gender": "male",
+  "voice": {
+   "langs": [
+    "en-HK",
+    "en-SG",
+    "en-GB"
+   ],
+   "gender": "male"
+  },
+  "hair": "short"
+ },
+ {
+  "id": "ayesha",
+  "name": "Ms Ayesha Khan",
+  "background": "Pakistani",
+  "gender": "female",
+  "voice": {
+   "langs": [
+    "en-PK",
+    "en-IN",
+    "ur-PK",
+    "en-GB"
+   ],
+   "gender": "female"
+  },
+  "hair": "long"
+ },
+ {
+  "id": "ahmed",
+  "name": "Mr Ahmed Raza",
+  "background": "Pakistani",
+  "gender": "male",
+  "voice": {
+   "langs": [
+    "en-PK",
+    "en-IN",
+    "ur-PK",
+    "en-GB"
+   ],
+   "gender": "male"
+  },
+  "hair": "short"
+ },
+ {
+  "id": "priya",
+  "name": "Ms Priya Sharma",
+  "background": "Indian",
+  "gender": "female",
+  "voice": {
+   "langs": [
+    "en-IN",
+    "hi-IN",
+    "en-GB"
+   ],
+   "gender": "female"
+  },
+  "hair": "bun"
+ },
+ {
+  "id": "arjun",
+  "name": "Mr Arjun Mehta",
+  "background": "Indian",
+  "gender": "male",
+  "voice": {
+   "langs": [
+    "en-IN",
+    "hi-IN",
+    "en-GB"
+   ],
+   "gender": "male"
+  },
+  "hair": "short"
+ },
+ {
+  "id": "fatima",
+  "name": "Ms Fatima Al-Harbi",
+  "background": "Arab",
+  "gender": "female",
+  "voice": {
+   "langs": [
+    "en-AE",
+    "en-GB"
+   ],
+   "gender": "female"
+  },
+  "hair": "hijab"
+ },
+ {
+  "id": "omar",
+  "name": "Mr Omar Haddad",
+  "background": "Arab",
+  "gender": "male",
+  "voice": {
+   "langs": [
+    "en-AE",
+    "en-GB"
+   ],
+   "gender": "male"
+  },
+  "hair": "short"
+ },
+ {
+  "id": "ngozi",
+  "name": "Ms Ngozi Okafor",
+  "background": "African (Nigerian)",
+  "gender": "female",
+  "voice": {
+   "langs": [
+    "en-NG",
+    "en-ZA",
+    "en-KE",
+    "en-GB"
+   ],
+   "gender": "female"
+  },
+  "hair": "bun"
+ },
+ {
+  "id": "tunde",
+  "name": "Mr Tunde Adeyemi",
+  "background": "African (Nigerian)",
+  "gender": "male",
+  "voice": {
+   "langs": [
+    "en-NG",
+    "en-ZA",
+    "en-KE",
+    "en-GB"
+   ],
+   "gender": "male"
+  },
+  "hair": "buzz"
+ }
+]
