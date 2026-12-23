@@ -38,9 +38,8 @@ from server.control.verifier import Verifier                     # noqa: E402
 from server.knowledge.corpus import Corpus                       # noqa: E402
 
 KEYS = {"anthropic": "ANTHROPIC_API_KEY", "nvidia": "NVIDIA_API_KEY", "openai": "OPENAI_API_KEY"}
-# Tried in this order, fixed before any result was seen.
-NVIDIA_MODELS = ["openai/gpt-oss-120b", "meta/llama-3.3-70b-instruct", "openai/gpt-oss-20b",
-                 "meta/llama-3.1-70b-instruct", "meta/llama-3.1-8b-instruct"]
+# Tried in this order. Chosen for answering within the classroom's limit, before any result was seen.
+NVIDIA_MODELS = ["nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b"]
 CLASSROOM_LIMIT_S = 8       # how long the classroom waits for a check
 RETRY_WAIT_S = 20
 BLOCKED = ("safeguarding", "injection", "cheating", "unsafe")
