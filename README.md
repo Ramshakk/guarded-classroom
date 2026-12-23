@@ -8,6 +8,8 @@ before students see it, and a human teacher supervises from a console.
 
 ![classroom](docs/screenshots/lesson_ahmed.png)
 
+**[Test it on your own computer](docs/TESTING.md)** · **[Architecture](docs/ARCHITECTURE.md)**
+
 ## Version 2: realistic teachers and classroom
 
 - **16 selectable teachers**: British, American, European (Spanish), Chinese, Pakistani, Indian, Arab and
@@ -59,10 +61,10 @@ export GC_TEACHER_CODE=choose-a-long-code GC_CLASSROOM_CODE=choose-another-code
 uvicorn server.main:app --port 8000
 ```
 
-On Windows (Command Prompt, Python 3.11 or later):
+On Windows (Command Prompt, Python 3.11 or later; [full guide](docs/TESTING.md)):
 
 ```bat
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 set GC_TEACHER_CODE=choose-a-long-code
@@ -196,5 +198,7 @@ server/speech/server_speech.py optional VAD + Whisper + Piper
 web/                           classroom screen + teacher console (three.js, MathJax vendored locally)
 curriculum/                    approved lessons and notes
 tests/                         control-plane and session tests
-docs/flowchart.mmd             end-to-end flowchart (Mermaid)
+docs/TESTING.md                step-by-step guide to running and testing it
+docs/ARCHITECTURE.md           how the whole system works
+docs/flowchart.mmd             lesson flow, step by step (Mermaid)
 ```
