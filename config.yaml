@@ -7,6 +7,7 @@ llm:
   # offline   : no network, answers from the lesson FAQ and notes (demo/testing)
   # anthropic : set ANTHROPIC_API_KEY
   # openai    : set OPENAI_API_KEY and model (any OpenAI-compatible endpoint via OPENAI_BASE_URL)
+  # nvidia    : set NVIDIA_API_KEY and a model from build.nvidia.com (free tier: development only)
   # bedrock   : set AWS credentials, AWS_REGION and a Bedrock model id
   # ollama    : local models, OLLAMA_URL
   # Env vars LLM_PROVIDER and LLM_MODEL override these two lines.

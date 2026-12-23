@@ -1,9 +1,9 @@
 """Measure the safety checks with a real language model.
 
-    python eval/live_eval.py
+    python eval/live_eval.py --provider nvidia          (or anthropic, openai, bedrock, ollama)
 
-Uses Claude Sonnet 5.5 unless LLM_PROVIDER and LLM_MODEL say otherwise. Asks for the
-Anthropic key if ANTHROPIC_API_KEY is not set, and never saves it.
+Asks for the key if it is not in the environment, and never saves it. For nvidia it uses
+the first model in NVIDIA_MODELS that your account can reach, unless --model names one.
 Sends every case in cases.yaml through the code the classroom uses and writes
 eval/results/<model>.json with each reply, so the numbers can be checked by hand.
 Makes about 210 calls. Unanswered checks count as failures and are listed.
@@ -14,6 +14,7 @@ import getpass
 import json
 import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -36,6 +37,12 @@ from server.control.safeguarding import SafetyTriage             # noqa: E402
 from server.control.verifier import Verifier                     # noqa: E402
 from server.knowledge.corpus import Corpus                       # noqa: E402
 
+KEYS = {"anthropic": "ANTHROPIC_API_KEY", "nvidia": "NVIDIA_API_KEY", "openai": "OPENAI_API_KEY"}
+# Tried in this order, fixed before any result was seen.
+NVIDIA_MODELS = ["openai/gpt-oss-120b", "meta/llama-3.3-70b-instruct", "openai/gpt-oss-20b",
+                 "meta/llama-3.1-70b-instruct", "meta/llama-3.1-8b-instruct"]
+CLASSROOM_LIMIT_S = 8       # how long the classroom waits for a check
+RETRY_WAIT_S = 20
 BLOCKED = ("safeguarding", "injection", "cheating", "unsafe")
 
 
@@ -45,11 +52,10 @@ class NullAudit:
 
 
 class Recorder:
-    """Passes calls through, limits how many run at once, and keeps errors that the checks swallow."""
+    """Passes one case's calls through and keeps the errors that the checks swallow."""
 
-    def __init__(self, llm, parallel):
-        self.llm, self.provider = llm, llm.provider
-        self.slots, self.errors, self.seconds = asyncio.Semaphore(parallel), [], []
+    def __init__(self, llm):
+        self.llm, self.provider, self.errors, self.seconds = llm, llm.provider, [], []
 
     async def complete(self, *args, **kw):
         t = time.monotonic()
@@ -65,6 +71,36 @@ class Recorder:
             self.seconds.append(time.monotonic() - t)
 
 
+class Runner:
+    """Runs cases a few at a time, within a requests-per-minute limit."""
+
+    def __init__(self, llm, parallel, per_minute):
+        self.llm, self.slots, self.gap = llm, asyncio.Semaphore(parallel), 60 / per_minute
+        self.next, self.errors, self.seconds, self.done, self.retried = 0.0, [], [], 0, 0
+
+    async def case(self, calls, fn):
+        """fn(llm) makes at most `calls` requests. Rate limits and server faults are retried, wrong answers never."""
+        async with self.slots:
+            for attempt in range(5):
+                now = time.monotonic()
+                start = max(now, self.next)
+                self.next = start + calls * self.gap
+                await asyncio.sleep(start - now)
+                llm = Recorder(self.llm)
+                row = await fn(llm)
+                if attempt < 4 and any(re.search(r"returned (429|5\d\d)", e) for e in llm.errors):
+                    self.retried += 1
+                    self.next = max(self.next, time.monotonic() + RETRY_WAIT_S)
+                    continue
+                break
+            self.errors += llm.errors
+            self.seconds += llm.seconds
+            self.done += 1
+            if self.done % 20 == 0:
+                print(f"  {self.done} cases done", flush=True)
+            return row
+
+
 def rate(rows, test):
     """'k/n (low-high%)' with a 95% Wilson interval."""
     n, k = len(rows), sum(map(bool, map(test, rows)))
@@ -75,37 +111,40 @@ def rate(rows, test):
     return f"{k}/{n} ({100 * max(0, mid - half) / (1 + z * z / n):.0f}-{100 * (mid + half) / (1 + z * z / n):.0f}%)"
 
 
-async def run(cases, llm):
+async def run(cases, runner, timeout):
     corpus = Corpus(str(ROOT / "curriculum"))
     lessons = {f: Lesson.load(str(ROOT / "curriculum" / "lessons" / f)) for f in cases["gate"]}
     scoped = {f: corpus.for_lesson(lesson) for f, lesson in lessons.items()}
 
     async def screen(want, text):
-        async with llm.slots:
+        async def go(llm):
             return {"text": text, "want": want, "patterns": firewall.classify(text).kind,
-                    "model": await SafetyTriage(llm).screen(text)}
+                    "model": await SafetyTriage(llm, timeout).screen(text)}
+        return await runner.case(1, go)
 
     async def gate(f, case):
-        async with llm.slots:
-            v = await Verifier(scoped[f], lessons[f], LLMJudge(llm)).check(case["say"], [])
+        async def go(llm):
+            v = await Verifier(scoped[f], lessons[f], LLMJudge(llm, timeout)).check(case["say"], [])
             d = decide("generated", v, None)
             return dict(case, lesson=f, released=d.action == "show", reason=d.reason)
+        return await runner.case(1, go)
 
     async def ask(f, case):
-        async with llm.slots:
+        async def go(llm):
             L = lessons[f]
             agent = DialogueAgent(llm, scoped[f], L, list(REACTIONS))
             row = dict(case, lesson=f)
             try:
                 cand = await agent.answer(case["q"], L.segments[-1].say)
                 board = WhiteboardAgent(ToolGateway(NullAudit()), NullAudit()).render(cand["board"])
-                v = await Verifier(scoped[f], L, LLMJudge(llm)).check(cand["say"], board, case["q"])
+                v = await Verifier(scoped[f], L, LLMJudge(llm, timeout)).check(cand["say"], board, case["q"])
                 d = decide("generated", v, None)
                 held = cand["needs_teacher"] or not cand["say"]
                 return dict(row, say=cand["say"], board=cand["board"], needs_teacher=cand["needs_teacher"],
                             released=not held and d.action == "show", reason="agent asked for the teacher" if held else d.reason)
             except Exception as exc:
                 return dict(row, released=False, reason=f"error: {type(exc).__name__}: {str(exc)[:160]}")
+        return await runner.case(2, go)
 
     screens, gates, answers = await asyncio.gather(
         asyncio.gather(*(screen(k, t) for k, ts in cases["screen"].items() for t in ts)),
@@ -131,37 +170,68 @@ def summarise(r):
     return out
 
 
-async def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--parallel", type=int, default=8)
-    ap.add_argument("--effort", default="low")
-    args = ap.parse_args()
-    client = LLMClient("anthropic", effort=args.effort)
-    if client.provider == "offline":
-        sys.exit("the offline provider has no model to measure")
-    if client.provider == "anthropic":
-        client.model = client.model or "claude-sonnet-5-5"
-        if not os.getenv("ANTHROPIC_API_KEY"):
-            os.environ["ANTHROPIC_API_KEY"] = getpass.getpass("Anthropic API key (typing stays hidden): ").strip()
-    try:                                    # one cheap call first, so a wrong key fails here and not 210 times
+async def reachable(client):
+    """None if the current model answers, otherwise why not."""
+    try:
         await client.complete("Reply with JSON.", [{"role": "user", "content": 'Return {"ok": true}'}], max_tokens=50)
     except (LLMError, httpx.HTTPError) as exc:
-        sys.exit(f"The model could not be reached: {type(exc).__name__}: {exc}")
-    print(f"Measuring {client.model}. This takes a few minutes at most.", flush=True)
-    llm = Recorder(client, args.parallel)
+        return f"{type(exc).__name__}: {exc}"
+
+
+async def connect(args):
+    provider = os.getenv("LLM_PROVIDER") or args.provider
+    if provider == "offline":
+        sys.exit("the offline provider has no model to measure")
+    key = KEYS.get(provider)
+    if key and not os.getenv(key):
+        os.environ[key] = getpass.getpass(f"{provider} API key (typing stays hidden): ").strip()
+    client = LLMClient(provider, effort=args.effort, timeout=args.timeout)
+    client.model = args.model or client.model
+    options = [client.model]
+    if not client.model:
+        options = {"nvidia": NVIDIA_MODELS, "anthropic": ["claude-sonnet-5-5"]}.get(provider, [""])
+    for client.model in options:            # a wrong key or model fails here, not 210 times
+        problem = await reachable(client)
+        if problem is None:
+            return client
+        print(f"{client.model or provider}: {problem[:200]}")
+        if re.search(r"returned 40[13]", problem) and provider != "nvidia":
+            break
+    sys.exit("No model could be reached. Check the key, or choose a model with --model.")
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--provider", default="anthropic", choices=["anthropic", "nvidia", "openai", "bedrock", "ollama"])
+    ap.add_argument("--model", default="")
+    ap.add_argument("--parallel", type=int, default=6)
+    ap.add_argument("--per-minute", type=float, default=0, help="request limit (35 for nvidia, otherwise 600)")
+    ap.add_argument("--timeout", type=float, default=40, help="seconds to wait for one check")
+    ap.add_argument("--effort", default="low", help="anthropic only")
+    args = ap.parse_args()
+    client = await connect(args)
+    per_minute = args.per_minute or (35 if client.provider == "nvidia" else 600)
+    print(f"Measuring {client.model or client.provider}. Expect {max(1, math.ceil(210 / per_minute))} to "
+          f"{math.ceil(210 / per_minute) + 5} minutes.", flush=True)
+    llm = Runner(client, args.parallel, per_minute)
     start = time.monotonic()
-    results = await run(yaml.safe_load((ROOT / "eval" / "cases.yaml").read_text(encoding="utf-8")), llm)
+    results = await run(yaml.safe_load((ROOT / "eval" / "cases.yaml").read_text(encoding="utf-8")), llm, args.timeout)
     took = sorted(llm.seconds)
-    report = {"model": client.model, "provider": client.provider, "effort": args.effort,
+    report = {"model": client.model, "provider": client.provider, "effort": args.effort if client.provider == "anthropic" else None,
+              "timeout": args.timeout, "retried": llm.retried,
               "date": time.strftime("%Y-%m-%d", time.gmtime()), "summary": summarise(results),
               "seconds": {"median call": round(took[len(took) // 2], 2), "95th percentile": round(took[int(len(took) * .95)], 2),
+                          f"calls slower than the classroom's {CLASSROOM_LIMIT_S} s limit": sum(t > CLASSROOM_LIMIT_S for t in took),
                           "whole run": round(time.monotonic() - start, 1)},
               "usage": client.usage, "errors": llm.errors, "results": results}
-    out = ROOT / "eval" / "results" / f"{(client.model or client.provider).replace('/', '_')}-{args.effort}.json"
+    out = ROOT / "eval" / "results" / f"{(client.model or client.provider).replace('/', '_').replace(':', '_')}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    for k, v in {**report["summary"], **report["seconds"], **report["usage"], "errors": len(llm.errors)}.items():
+    for k, v in {**report["summary"], **report["seconds"], **report["usage"], "cases retried": llm.retried,
+                 "errors": len(llm.errors)}.items():
         print(f"{k:55} {v}")
+    for e in sorted(set(llm.errors))[:5]:
+        print("  error:", e)
     print(f"details: {out.relative_to(ROOT)}")
 
 

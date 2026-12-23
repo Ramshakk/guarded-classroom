@@ -779,3 +779,23 @@ async def test_teacher_is_told_when_screening_is_down(tmp_path):
     await settle()
     assert [m for m in screen.console if m["type"] == "notice"] and "screen.unavailable" in audit.read_text()
     assert [m for m in screen.console if m["type"] == "hold"]        # the class carries on
+
+
+def nvidia_client(monkeypatch, message, finish="stop", status=200):
+    def reply(request):
+        assert request.url.host == "integrate.api.nvidia.com" and request.headers["authorization"] == "Bearer nv"
+        return httpx.Response(status, json={"choices": [{"message": message, "finish_reason": finish}], "usage": None})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: HTTPX_CLIENT(transport=httpx.MockTransport(reply), **kw))
+    monkeypatch.setenv("NVIDIA_API_KEY", "nv")
+    return LLMClient("nvidia", "some/model")
+
+
+def test_nvidia_provider(monkeypatch):
+    ask = lambda *a, **k: asyncio.run(SafetyTriage(nvidia_client(monkeypatch, *a, **k)).screen("hello"))
+    good = '{"concern": true, "kind": "ok"}'
+    assert ask({"content": good}) == "safeguarding"
+    assert ask({"content": 'The rules say {"concern": false}</think>' + good}) == "safeguarding"     # reasoning is not the answer
+    assert ask({"content": None}) == "unavailable"
+    assert ask({"content": good}, finish="length") == "unavailable"
+    assert ask({"content": good}, status=429) == "unavailable"

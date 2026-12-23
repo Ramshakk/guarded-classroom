@@ -75,6 +75,7 @@ works with no API key. For open questions, switch provider:
 export LLM_PROVIDER=anthropic LLM_MODEL=claude-sonnet-5-5 ANTHROPIC_API_KEY=...
 # or: LLM_PROVIDER=bedrock LLM_MODEL=<bedrock model id> AWS_REGION=eu-west-2
 # or: LLM_PROVIDER=openai LLM_MODEL=<model> OPENAI_API_KEY=...
+# or: LLM_PROVIDER=nvidia LLM_MODEL=<model> NVIDIA_API_KEY=...   (free tier: development only)
 # or: LLM_PROVIDER=ollama LLM_MODEL=llama3.1
 ```
 
@@ -99,7 +100,7 @@ If the screen does not answer, the console says so and only the word patterns ap
 To measure the checks with your own model (about 210 calls):
 
 ```bash
-python eval/live_eval.py        # Claude Sonnet 5.5 by default; asks for your API key without saving it
+python eval/live_eval.py --provider nvidia        # or anthropic; asks for your API key without saving it
 ```
 
 ### Safeguarding

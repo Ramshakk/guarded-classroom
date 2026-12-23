@@ -1,7 +1,7 @@
 """LLM provider abstraction.
 
 Providers: offline (no network, deterministic, for demos and tests),
-anthropic, openai, bedrock, ollama. Pick one in config.yaml or with env vars:
+anthropic, openai, nvidia, bedrock, ollama. Pick one in config.yaml or with env vars:
     LLM_PROVIDER=anthropic  LLM_MODEL=claude-sonnet-5-5  ANTHROPIC_API_KEY=...
 Every provider returns plain text; agents ask for JSON and parse it.
 """
@@ -69,19 +69,34 @@ class LLMClient:
         return "".join(b["text"] for b in reply["content"] if b["type"] == "text")
 
     # -- OpenAI-compatible ---------------------------------------------------------
-    async def _openai(self, system, messages, max_tokens):
-        key = os.getenv("OPENAI_API_KEY")
-        base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    async def _nvidia(self, system, messages, max_tokens):
+        """Models hosted at build.nvidia.com. The free tier is for development, not for real students."""
+        return await self._openai(system, messages, max_tokens, "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1")
+
+    async def _openai(self, system, messages, max_tokens, key_name="OPENAI_API_KEY", base=None):
+        key = os.getenv(key_name)
+        base = base or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
         if not key:
-            raise LLMError("OPENAI_API_KEY not set")
+            raise LLMError(f"{key_name} not set")
         if not self.model:
-            raise LLMError("set LLM_MODEL for the openai provider")
+            raise LLMError(f"set LLM_MODEL for the {self.provider} provider")
         async with httpx.AsyncClient(timeout=self.timeout) as c:
             r = await c.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {key}"},
-                             json={"model": self.model, "max_tokens": max_tokens, "temperature": self.temperature,
+                             # reasoning models spend part of max_tokens before they answer
+                             json={"model": self.model, "max_tokens": max_tokens + 2000, "temperature": self.temperature,
                                    "messages": [{"role": "system", "content": system}] + messages})
-            r.raise_for_status()
-            return r.json()["choices"][0]["message"]["content"]
+        if r.status_code != 200:
+            raise LLMError(f"{self.provider} API returned {r.status_code}: {r.text[:300]}")
+        reply = r.json()
+        self.usage["calls"] += 1
+        used = reply.get("usage") or {}
+        self.usage["input_tokens"] += used.get("prompt_tokens") or 0
+        self.usage["output_tokens"] += used.get("completion_tokens") or 0
+        choice = reply["choices"][0]
+        if choice.get("finish_reason") != "stop":       # cut off or filtered: never use a partial reply
+            raise LLMError(f"model stopped early: {choice.get('finish_reason')}")
+        text = choice["message"].get("content") or ""
+        return re.sub(r"^.*?</think>", "", text, flags=re.DOTALL)       # some models put their reasoning first
 
     # -- AWS Bedrock (Converse API) --------------------------------------------------
     async def _bedrock(self, system, messages, max_tokens):
