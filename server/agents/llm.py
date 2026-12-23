@@ -6,6 +6,7 @@ anthropic, openai, nvidia, bedrock, ollama. Pick one in config.yaml or with env 
 Every provider returns plain text; agents ask for JSON and parse it.
 """
 import asyncio
+import copy
 import json
 import os
 import re
@@ -20,15 +21,24 @@ class LLMError(RuntimeError):
 
 class LLMClient:
     def __init__(self, provider: str = "offline", model: str = "", temperature: float = 0.3,
-                 timeout: float = 45.0, offline_answerer=None, effort: str = "low", thinking: bool = True):
+                 timeout: float = 45.0, offline_answerer=None, effort: str = "low", thinking: str = "judge"):
         self.provider = os.getenv("LLM_PROVIDER", provider)
         self.model = os.getenv("LLM_MODEL", model)
         self.temperature = temperature
         self.timeout = timeout
         self.offline_answerer = offline_answerer
         self.effort = effort
-        self.thinking = os.getenv("LLM_THINKING", "on" if thinking else "off") != "off"       # nvidia only
+        self.thinking = os.getenv("LLM_THINKING", thinking)         # nvidia only: all, judge or none
+        if self.thinking not in ("all", "judge", "none"):
+            raise LLMError("thinking must be all, judge or none")
+        self.think = self.thinking == "all"
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+
+    def for_judge(self) -> "LLMClient":
+        """The same model for checking claims, where care matters more than speed."""
+        judge = copy.copy(self)             # usage is still counted together
+        judge.think = self.thinking != "none"
+        return judge
 
     async def complete(self, system: str, messages: List[Dict[str, str]], max_tokens: int = 500) -> str:
         fn = getattr(self, f"_{self.provider}", None)
@@ -73,7 +83,7 @@ class LLMClient:
     async def _nvidia(self, system, messages, max_tokens):
         """Models hosted at build.nvidia.com. The free tier is for development, not for real students."""
         return await self._openai(system, messages, max_tokens, "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
-                                  {} if self.thinking else {"chat_template_kwargs": {"enable_thinking": False}})
+                                  {} if self.think else {"chat_template_kwargs": {"enable_thinking": False}})
 
     async def _openai(self, system, messages, max_tokens, key_name="OPENAI_API_KEY", base=None, extra=None):
         key = os.getenv(key_name)

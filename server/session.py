@@ -88,7 +88,7 @@ class ClassSession:
 
         self.dialogue = DialogueAgent(llm, corpus, lesson, list(REACTIONS))
         self.whiteboard = WhiteboardAgent(self.gateway, audit, self.id)
-        self.verifier = Verifier(corpus, lesson, LLMJudge(llm))
+        self.verifier = Verifier(corpus, lesson, LLMJudge(llm.for_judge()))
         self.triage = SafetyTriage(llm)
         self.alerts = alerts if alerts is not None else AlertStore()
         self._background: set = set()

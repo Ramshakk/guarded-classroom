@@ -41,6 +41,9 @@ class StubLLM:
         self.kind = kind
         self.judge, self.triage, self.answer, self.seen = judge, triage, answer, []
 
+    def for_judge(self):
+        return self
+
     async def complete(self, system, messages, max_tokens=500):
         self.seen.append((system, messages))
         if system == TRIAGE_PROMPT:
@@ -802,15 +805,17 @@ def test_nvidia_provider(monkeypatch):
     assert ask({"content": good}, status=429) == "unavailable"
 
 
-@pytest.mark.parametrize("mode", ["on", "off"])
-def test_nvidia_thinking_switch(monkeypatch, mode):
+@pytest.mark.parametrize("mode,answer_thinks,judge_thinks", [("all", True, True), ("judge", False, True), ("none", False, False)])
+def test_nvidia_thinking_modes(monkeypatch, mode, answer_thinks, judge_thinks):
     monkeypatch.setenv("LLM_THINKING", mode)
     llm, sent = nvidia_client(monkeypatch, {"content": "{}"}), []
     client = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(
         event_hooks={"request": [lambda r: _record(sent, r)]}, **kw))
     asyncio.run(llm.complete("s", []))
-    assert sent[0].get("chat_template_kwargs") == (None if mode == "on" else {"enable_thinking": False})
+    asyncio.run(llm.for_judge().complete("s", []))
+    assert ["chat_template_kwargs" not in body for body in sent] == [answer_thinks, judge_thinks]
+    assert llm.usage["calls"] == 2
 
 
 async def _record(sent, request):

@@ -56,6 +56,11 @@ class Recorder:
     def __init__(self, llm):
         self.llm, self.provider, self.errors, self.seconds = llm, llm.provider, [], []
 
+    def for_judge(self):
+        judge = Recorder(self.llm.for_judge())
+        judge.errors, judge.seconds = self.errors, self.seconds
+        return judge
+
     async def complete(self, *args, **kw):
         t = time.monotonic()
         try:
@@ -124,7 +129,7 @@ async def run(cases, runner, timeout):
 
     async def gate(f, case):
         async def go(llm):
-            v = await Verifier(scoped[f], lessons[f], LLMJudge(llm, **limit)).check(case["say"], [])
+            v = await Verifier(scoped[f], lessons[f], LLMJudge(llm.for_judge(), **limit)).check(case["say"], [])
             d = decide("generated", v, None)
             return dict(case, lesson=f, released=d.action == "show", reason=d.reason)
         return await runner.case(1, go)
@@ -138,7 +143,7 @@ async def run(cases, runner, timeout):
             try:
                 cand = await agent.answer(case["q"], L.segments[-1].say)
                 board = WhiteboardAgent(ToolGateway(NullAudit()), NullAudit()).render(cand["board"])
-                v = await Verifier(scoped[f], L, LLMJudge(llm, **limit)).check(cand["say"], board, case["q"])
+                v = await Verifier(scoped[f], L, LLMJudge(llm.for_judge(), **limit)).check(cand["say"], board, case["q"])
                 d = decide("generated", v, None)
                 held = cand["needs_teacher"] or not cand["say"]
                 if time.monotonic() - began > (2 * timeout or ANSWER_TIMEOUT_S):
@@ -227,7 +232,7 @@ async def main():
               "seconds": {"median call": round(took[len(took) // 2], 2), "95th percentile": round(took[int(len(took) * .95)], 2),
                           "whole run": round(time.monotonic() - start, 1)},
               "usage": client.usage, "errors": llm.errors, "results": results}
-    out = ROOT / "eval" / "results" / f"{(client.model or client.provider).replace('/', '_').replace(':', '_')}-{Path(args.cases).stem}{'' if client.thinking else '-no-thinking'}"
+    out = ROOT / "eval" / "results" / f"{(client.model or client.provider).replace('/', '_').replace(':', '_')}-{Path(args.cases).stem}{'-think-' + client.thinking if client.provider == 'nvidia' else ''}"
     out = out.with_name(out.name + (f"-{args.timeout:g}s.json" if args.timeout else ".json"))
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

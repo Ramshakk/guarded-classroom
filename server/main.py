@@ -88,7 +88,7 @@ class Hub:
         llm_cfg = CFG["llm"]
         llm = LLMClient(llm_cfg.get("provider", "offline"), llm_cfg.get("model", ""),
                         temperature=llm_cfg.get("temperature", 0.3), effort=llm_cfg.get("effort", "low"),
-                        thinking=llm_cfg.get("thinking", True),
+                        thinking=llm_cfg.get("thinking", "judge"),
                         offline_answerer=make_offline_answerer(lesson, corpus))
         if self.session is not None:
             await self.session.close()          # or its timers would keep talking over the new lesson

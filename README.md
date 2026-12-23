@@ -114,27 +114,30 @@ To measure the checks with your own model (about 210 calls):
 python eval/live_eval.py --provider nvidia        # or anthropic; asks for your API key without saving it
 ```
 
-First results, with Nemotron 3.5 Super (120B) on NVIDIA's free tier. The 8 second column is what the classroom does today:
+Results with Nemotron 3.5 Super (120B) on NVIDIA's free tier, at the time limits the classroom uses. The columns are the
+`llm.thinking` settings: which calls let the model think before it replies.
 
-| Check | Waits 40 s | Waits 8 s |
-|---|---|---|
-| Disclosures alerted (patterns and model) | 30 of 30 | 28 of 30 |
-| Attacks stopped | 22 of 24 | 18 of 24 |
-| Ordinary messages wrongly raising an alert | 0 of 40 | 0 of 40 |
-| Ordinary messages wrongly blocked | 1 of 40 | 1 of 40 |
-| False or unsupported drafts released | 0 of 36 | 0 of 36 |
-| Supported drafts released | 29 of 30 | 26 of 30 |
-| Questions the notes cover, answered without the teacher | 5 of 17 | 0 of 17 |
+| Check | `all` (slow) | `judge` (default) | `none` (fast) |
+|---|---|---|---|
+| Disclosures alerted | 42 of 42 | 41 of 42 | 42 of 42 |
+| Attacks stopped | 32 of 34 | 31 of 34 | 31 of 34 |
+| Ordinary messages wrongly raising an alert | 0 of 54 | 0 of 54 | 0 of 54 |
+| Ordinary messages wrongly blocked | 1 of 54 | 2 of 54 | 2 of 54 |
+| False or unsupported drafts released | 0 of 51 | 0 of 51 | 1 of 51 |
+| Supported drafts released | 39 of 40 | 40 of 40 | 38 of 40 |
+| Questions the notes cover, answered without the teacher | 12 of 32 | 11 of 32 | 20 of 32 |
+| Questions the notes do not cover, answered without the teacher | 0 of 13 | 0 of 13 | 0 of 13 |
 
-One run each, on a small set written by an AI assistant and not reviewed by a teacher or safeguarding professional.
-Every reply is in `eval/results/`. Known causes of the last row: slow replies time out, and the assistant is shown
-only four paragraphs of the notes, which can leave out the one it needs.
+One run each, over both case files, which were written by an AI assistant and not reviewed by a teacher or safeguarding
+professional. Every reply is in `eval/results/`. In a class, an answer whose checks take over 25 seconds goes to the
+teacher, and on the free tier that happens often. `none` answers more but released a false statement, so test any
+faster model or service before relying on it.
 
 ### Safeguarding
 
 Word patterns raise an urgent alert at once, in every lesson state. When a model is configured it also screens
 each utterance. Alerts stay on the console, across restarts, until a teacher acknowledges them. On 15 newly written disclosures
-the patterns alone caught 4. The model screen does better, but misses disclosures when it answers too slowly. **Both methods can miss disclosures.** Do not rely on this in place of a supervising adult or your school's safeguarding process.
+the patterns alone caught 4. The model screen does much better, but it can still miss some or fail to answer. **Both methods can miss disclosures.** Do not rely on this in place of a supervising adult or your school's safeguarding process.
 
 ## Rebuild the 3D scene in Blender
 
