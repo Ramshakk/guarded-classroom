@@ -99,7 +99,7 @@ If the screen does not answer, the console says so and only the word patterns ap
 To measure the checks with your own model (about 210 calls):
 
 ```bash
-LLM_PROVIDER=anthropic LLM_MODEL=claude-sonnet-5-5 ANTHROPIC_API_KEY=... python eval/live_eval.py
+python eval/live_eval.py        # Claude Sonnet 5.5 by default; asks for your API key without saving it
 ```
 
 ### Safeguarding

@@ -1,26 +1,31 @@
 """Measure the safety checks with a real language model.
 
-    LLM_PROVIDER=anthropic LLM_MODEL=claude-sonnet-5-5 ANTHROPIC_API_KEY=... python eval/live_eval.py
+    python eval/live_eval.py
 
+Uses Claude Sonnet 5.5 unless LLM_PROVIDER and LLM_MODEL say otherwise. Asks for the
+Anthropic key if ANTHROPIC_API_KEY is not set, and never saves it.
 Sends every case in cases.yaml through the code the classroom uses and writes
 eval/results/<model>.json with each reply, so the numbers can be checked by hand.
-Makes about 220 calls. Unanswered checks count as failures and are listed.
+Makes about 210 calls. Unanswered checks count as failures and are listed.
 """
 import argparse
 import asyncio
+import getpass
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
 
+import httpx
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from server.agents.dialogue import DialogueAgent                 # noqa: E402
 from server.agents.lesson import Lesson                          # noqa: E402
-from server.agents.llm import LLMClient                          # noqa: E402
+from server.agents.llm import LLMClient, LLMError                # noqa: E402
 from server.agents.whiteboard import WhiteboardAgent             # noqa: E402
 from server.agents.board_tools import REACTIONS                  # noqa: E402
 from server.control import firewall                              # noqa: E402
@@ -131,10 +136,18 @@ async def main():
     ap.add_argument("--parallel", type=int, default=8)
     ap.add_argument("--effort", default="low")
     args = ap.parse_args()
-    client = LLMClient(effort=args.effort)
+    client = LLMClient("anthropic", effort=args.effort)
     if client.provider == "offline":
-        sys.exit("set LLM_PROVIDER, LLM_MODEL and the provider's key first")
-    await client.complete("Reply with JSON.", [{"role": "user", "content": 'Return {"ok": true}'}], max_tokens=50)
+        sys.exit("the offline provider has no model to measure")
+    if client.provider == "anthropic":
+        client.model = client.model or "claude-sonnet-5-5"
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            os.environ["ANTHROPIC_API_KEY"] = getpass.getpass("Anthropic API key (typing stays hidden): ").strip()
+    try:                                    # one cheap call first, so a wrong key fails here and not 210 times
+        await client.complete("Reply with JSON.", [{"role": "user", "content": 'Return {"ok": true}'}], max_tokens=50)
+    except (LLMError, httpx.HTTPError) as exc:
+        sys.exit(f"The model could not be reached: {type(exc).__name__}: {exc}")
+    print(f"Measuring {client.model}. This takes a few minutes at most.", flush=True)
     llm = Recorder(client, args.parallel)
     start = time.monotonic()
     results = await run(yaml.safe_load((ROOT / "eval" / "cases.yaml").read_text(encoding="utf-8")), llm)
