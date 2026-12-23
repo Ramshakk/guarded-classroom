@@ -42,21 +42,26 @@ outfit, voice) and rebuilding it with `--only <id>`.
 | 3D classroom in the browser (three.js), idle motion, gestures, blinking, lip sync | `web/js/scene.js`, `web/js/avatar.js` |
 | Live whiteboard: handwriting reveal, LaTeX, verified maths steps, plots, projectile physics, reaction animations | `web/js/board.js`, `server/agents/board_tools.py` |
 | Barge-in: local VAD stops the voice instantly, server cancels work and resumes the interrupted sentence | `web/js/speech.js`, `server/session.py` |
-| Control plane: firewall, scoped agent identities, SymPy verifier, risk tiers, hash-chained audit | `server/control/` |
+| Control plane: firewall, scoped agent identities, claim-support check, safe maths verifier, risk tiers, hash-chained audit | `server/control/` |
 | Curriculum-locked retrieval with prompt-injection quarantine | `server/knowledge/corpus.py` |
 | Teacher console: holds to approve, safeguarding alerts, pause/skip/stop, live audit | `web/console.html` |
 | LLM providers: offline demo, Anthropic, OpenAI-compatible, AWS Bedrock, Ollama | `server/agents/llm.py` |
 | Speech: browser (Web Speech API) or server (faster-whisper + Piper) | `config.yaml` → `speech.mode` |
-| Tests: 27 passing (control plane + full interruption flows) | `pytest` |
+| Tests: control plane, guardrails, access control, interruption flows | `pytest` |
 
 ## Quick start (about 5 minutes)
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-pytest                                   # 27 tests
+pytest
+export GC_TEACHER_CODE=choose-a-long-code GC_CLASSROOM_CODE=choose-another-code
 uvicorn server.main:app --port 8000
 ```
+
+If you leave the codes out, the server makes random ones and prints them in its terminal at startup.
+The classroom code opens only the classroom screen. The teacher code also opens the console, the stop
+control and the audit log. Use HTTPS on a shared network, otherwise codes travel in the clear.
 
 Open `http://localhost:8000` in **Chrome or Edge** on the classroom screen, and
 `http://localhost:8000/console` on the teacher's laptop or tablet. Pick a lesson, press
@@ -72,6 +77,22 @@ export LLM_PROVIDER=anthropic LLM_MODEL=claude-sonnet-5-5 ANTHROPIC_API_KEY=...
 # or: LLM_PROVIDER=openai LLM_MODEL=<model> OPENAI_API_KEY=...
 # or: LLM_PROVIDER=ollama LLM_MODEL=llama3.1
 ```
+
+### What the release gate does
+
+Every sentence and board item must be backed by the active lesson's approved material, or it is held for the teacher.
+
+- Text that appears word for word in the approved lesson or notes is released.
+- Anything reworded needs a second model call to confirm it and quote the note that proves it. The quote is
+  checked against the notes. If the check fails, times out or no model is configured, the answer is held.
+- With the `offline` provider there is no second model, so all reworded text is held.
+- The second check uses the same configured model as the answer, so it can share its mistakes.
+
+### Safeguarding
+
+Word patterns raise an urgent alert at once, in every lesson state. When a model is configured it also screens
+each utterance. Alerts stay on the console, across restarts, until a teacher acknowledges them. On 15 newly written disclosures
+the patterns alone caught 4, and the model screen has not been measured. **Both methods can miss disclosures.** Do not rely on this in place of a supervising adult or your school's safeguarding process.
 
 ## Rebuild the 3D scene in Blender
 
@@ -97,15 +118,15 @@ Oculus viseme blendshapes can be mapped by renaming nodes.
   teacher's own sentence, but speakers next to a laptop mic will still cause false barge-ins.
 - **Server speech mode** keeps audio on the edge computer: `pip install faster-whisper
   webrtcvad-wheels piper-tts`, set `speech.mode: server` and `speech.tts_voice` to a Piper voice.
-- **Stop button**: wire any physical button to `POST /api/stop`.
-- **Audit check**: `GET /api/audit/verify` recomputes the hash chain.
+- **Stop button**: wire any physical button to `POST /api/stop` with the header `Authorization: Bearer <GC_STOP_TOKEN>`.
+- **Audit check**: `GET /api/audit/verify` (teacher sign-in) recomputes the hash chain.
 
 ## Writing a lesson
 
 Lessons are YAML in `curriculum/lessons/`. Each segment has `say` text and `board` tool calls.
 `alternatives` hold the re-explanation used when the class is confused, `checks` are quick
-questions, and `faq` seeds the offline answerer. Notes in `curriculum/notes/*.md` are the only
-material the agents may retrieve from.
+questions, and `faq` seeds the offline answerer. A lesson may retrieve only from its own notes: the file in
+`curriculum/notes/` with the same name, or the files listed under `notes:` in the lesson.
 
 ## Layout
 
@@ -114,7 +135,8 @@ blender/build_classroom.py     procedural scene, teacher rig, shape keys, GLB ex
 server/main.py                 FastAPI app, WebSockets, endpoints
 server/session.py              real-time state machine (teach, barge-in, answer, resume)
 server/agents/                 lesson planner, dialogue, whiteboard, assessment, LLM providers, board tools
-server/control/                firewall, identities + tool gateway, verifier, policy, audit
+server/auth.py                 teacher and classroom sign-in
+server/control/                firewall, safeguarding, tool gateway, verifier, entailment, safe maths, policy, audit
 server/knowledge/corpus.py     curriculum-locked TF-IDF retrieval + injection quarantine
 server/speech/server_speech.py optional VAD + Whisper + Piper
 web/                           classroom screen + teacher console (three.js, MathJax vendored locally)

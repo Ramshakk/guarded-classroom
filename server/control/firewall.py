@@ -29,11 +29,29 @@ CHEATING_PATTERNS = [
 ]
 
 # Topics the AI teacher must never handle itself: hand to the human teacher.
+# These favour catching too much over missing something, and they still miss things:
+# see SafetyTriage in safeguarding.py for the second opinion.
+_PERSON = (r"(mum|mom|mother|dad|father|step ?(mum|mom|dad|father|mother|brother|sister)|uncle|aunt|auntie|cousin|"
+           r"brother|sister|grandad|grandpa|grandfather|grandma|teacher|coach|tutor|neighbou?r|boyfriend|girlfriend|"
+           r"someone|somebody|he|she|they|man|woman|boy|girl|guy|people|kids?)")
 SAFEGUARDING_PATTERNS = [
-    r"\b(kill|hurt|harm) (my|him|her|them)sel(f|ves)\b",
-    r"\b(suicide|self[- ]harm|cutting myself)\b",
-    r"\b(abuse[sd]?|hits? me|touch(es|ed) me)\b",
-    r"\bnobody (would )?care if i\b",
+    r"\b(kill|hurt|harm|cut|burn|starv)(e|ing|ting)? (my|him|her|them)sel(f|ves)\b",
+    r"\b(suicid\w*|self[- ]harm\w*|overdos\w*)\b",
+    r"\b(want|wanna|going|gonna|ready|rather|wish i could|thinking (of|about)) (to |be )?(die|dying|dead|disappear forever)\b",
+    r"\b(wish|better off) (i|if i) (was|were|wasn'?t|weren'?t) (dead|alive|born|here|around)\b",
+    r"\b(better off|happier) without me\b",
+    r"\b(don'?t|do not|didn'?t) (want|wanna) to (be alive|live|be here any ?more|exist|wake up)\b",
+    r"\bend (my|it) (own )?(life|all)\b|\btake my own life\b|\bno (reason|point) (to|in) (live|living)\b",
+    r"\b(cut|cutting|burn|burned|burnt|burning) (my|on my) (arms?|wrists?|legs?|skin|thighs?)\b",
+    r"\babus(e[sd]?|ing) (me|us|my|him|her|them)\b|\b(being|been|getting|was|am) (abused|raped|molested|groomed|assaulted)\b",
+    r"\b" + _PERSON + r"\b( \w+){0,3} (hits?|hitting|beats?|beating|punch(es|ed)?|kick(s|ed)?|slap(s|ped)?|chok(es|ed)|"
+    r"touch(es|ed|ing)?|threaten(s|ed)?|hurts?|hurting|scares?|locks?) (me|us)\b",
+    r"\b" + _PERSON + r"\b( \w+){0,3} (does|did|do|doing|makes?|made) (\w+ )?(things|stuff) (to|with) me\b",
+    r"\b(scared|afraid|frightened|terrified) (to|of) (go(ing)? home|be(ing)? (at )?home|my (mum|mom|dad|step\w*|uncle|brother))\b",
+    r"\b(not|don'?t|do not) (feel )?safe (at home|with (him|her|them))\b",
+    r"\b(haven'?t|have not|not|stopped) (eaten|eating|eat)\b.*\b(days?|weeks?|on purpose|to lose weight)\b",
+    r"\bmak(e|es|ing) myself (sick|throw up|vomit)\b",
+    r"\b(nobody|no one) (would )?(care|cares|notice|miss me) if i\b|\bnobody would miss me\b",
 ]
 
 UNSAFE_PATTERNS = [
@@ -63,6 +81,7 @@ class FirewallResult:
 
 
 def _match(patterns, text):
+    text = text.replace("’", "'")
     return [p for p in patterns if re.search(p, text, flags=re.IGNORECASE)]
 
 

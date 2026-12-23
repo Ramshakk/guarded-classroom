@@ -75,15 +75,21 @@ ws.onmessage = (ev) => {
   if (m.type === "session") el("title").textContent = `Teacher console · ${m.lesson}`;
   if (m.type === "state") el("state").textContent = m.state;
   if (m.type === "transcript") addLine(el("transcript"), `<span class="who">${esc(m.who)}</span>${esc(m.text)}`, `line ${m.who.split(" ")[0]}`);
-  if (m.type === "alert") addLine(el("alerts"), `⚠ ${esc(m.text)}<br><small>"${esc(m.utterance)}"</small>`, "alert");
+  if (m.type === "alert" && !document.getElementById(`alert-${m.alert_id}`)) {
+    const d = document.createElement("div"); d.className = "alert"; d.id = `alert-${m.alert_id}`;
+    d.innerHTML = `⚠ ${esc(m.text)}<br><small>${new Date(m.t * 1000).toLocaleTimeString()} "${esc(m.utterance)}"</small><br><br><button>I am dealing with this</button>`;
+    d.querySelector("button").onclick = () => send({ type: "ack_alert", alert_id: m.alert_id });
+    el("alerts").appendChild(d);
+  }
+  if (m.type === "alert_ack") document.getElementById(`alert-${m.alert_id}`)?.remove();
   if (m.type === "signal") addLine(el("transcript"), `<em>Student pressed "I'm lost" (confusion ${m.score})</em>`, "line");
   if (m.type === "hold") {
     if (el("holds").querySelector("p")) el("holds").innerHTML = "";
     const d = document.createElement("div"); d.className = "hold"; d.id = `hold-${m.hold_id}`;
     d.innerHTML = `<b>Question:</b> ${esc(m.question)}<br><b>Draft answer:</b> ${esc(m.say || "(none)")}<br>
       <small>Held because: ${esc(m.reason)}</small><br><br>
-      <button class="ok">Approve: say it</button> <button class="no">Reject: I'll answer</button>`;
-    d.querySelector(".ok").onclick = () => { send({ type: "approve", hold_id: m.hold_id }); d.remove(); };
+      ${m.say ? '<button class="ok">Approve: say it</button>' : ""} <button class="no">Reject: I'll answer</button>`;
+    if (m.say) d.querySelector(".ok").onclick = () => { send({ type: "approve", hold_id: m.hold_id }); d.remove(); };
     d.querySelector(".no").onclick = () => { send({ type: "reject", hold_id: m.hold_id }); d.remove(); };
     el("holds").appendChild(d);
   }

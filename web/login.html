@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Guarded Classroom</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.5 Inter, system-ui, sans-serif; background: #f1f5f9; color: #0f172a; }
+    form { background: #fff; border-radius: 14px; padding: 28px; width: min(360px, 90vw); box-sizing: border-box; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+    h1 { font-size: 20px; margin: 0 0 6px; } p { margin: 0 0 14px; color: #475569; }
+    input, button { font: inherit; width: 100%; box-sizing: border-box; padding: 11px; border-radius: 10px; border: 1px solid #94a3b8; }
+    button { margin-top: 12px; border: 0; background: #1d4ed8; color: #fff; font-weight: 600; cursor: pointer; }
+    #err { color: #b91c1c; margin: 12px 0 0; min-height: 1.5em; }
+  </style>
+</head>
+<body>
+<form id="f">
+  <h1>Guarded Classroom</h1>
+  <p id="hint"></p>
+  <label for="code">Access code</label>
+  <input id="code" type="password" autocomplete="current-password" required autofocus>
+  <button>Sign in</button>
+  <p id="err" role="alert"></p>
+</form>
+<script>
+const teacher = location.pathname === "/console";
+document.getElementById("hint").textContent = teacher ? "Enter the teacher code to open the console."
+  : "Enter the classroom code to open the classroom screen.";
+document.getElementById("f").onsubmit = async (e) => {
+  e.preventDefault();
+  const err = document.getElementById("err");
+  err.textContent = "";
+  const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: document.getElementById("code").value.trim() }) });
+  if (r.status === 429) err.textContent = "Too many attempts. Wait a minute and try again.";
+  else if (!r.ok) err.textContent = "That code is not right.";
+  else if (teacher && (await r.json()).role !== "teacher") err.textContent = "The console needs the teacher code.";
+  else location.reload();
+};
+</script>
+</body>
+</html>

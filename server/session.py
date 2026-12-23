@@ -33,7 +33,9 @@ from .agents.lesson import Cursor, Lesson, split_sentences
 from .agents.whiteboard import WhiteboardAgent
 from .control import firewall
 from .control.identities import ToolGateway
+from .control.entailment import LLMJudge
 from .control.policy import REFUSAL_LINES, PolicyConfig, decide
+from .control.safeguarding import AlertStore, SafetyTriage
 from .control.verifier import Verifier, overlap, verify_steps
 
 Send = Callable[[Dict[str, Any]], Awaitable[None]]
@@ -52,10 +54,10 @@ class State(str, Enum):
 class ClassSession:
     def __init__(self, lesson: Lesson, corpus, llm, audit, send_class: Send, send_console: Send,
                  barge_timeout_s: float = 6.0, policy: PolicyConfig = PolicyConfig(),
-                 confusion_threshold: float = 0.8):
+                 confusion_threshold: float = 0.8, alerts: Optional[AlertStore] = None):
         self.id = uuid.uuid4().hex[:8]
         self.lesson = lesson
-        self.corpus = corpus
+        self.corpus = corpus = corpus.for_lesson(lesson)
         self.audit = audit
         self.send_class = send_class
         self.send_console = send_console
@@ -70,7 +72,10 @@ class ClassSession:
 
         self.dialogue = DialogueAgent(llm, corpus, lesson, list(REACTIONS))
         self.whiteboard = WhiteboardAgent(self.gateway, audit, self.id)
-        self.verifier = Verifier(corpus, self.gateway)
+        self.verifier = Verifier(corpus, lesson, LLMJudge(llm))
+        self.triage = SafetyTriage(llm)
+        self.alerts = alerts if alerts is not None else AlertStore()
+        self._background: set = set()
         self.confusion = ConfusionTracker(threshold=confusion_threshold)
 
         self.state = State.IDLE
@@ -194,7 +199,8 @@ class ClassSession:
     def summary(self) -> Dict[str, Any]:
         return {"lesson": self.lesson.id, **self.stats,
                 "confusion_events": self.confusion.events[-20:],
-                "questions": [t["text"] for t in self.transcript if t["who"] == "student"][-30:]}
+                "questions": [t["text"] for t in self.transcript
+                              if t["who"] == "student" and not t["private"]][-30:]}
 
     # ------------------------------------------------------------ client events
     async def on_speech_done(self, sid: int):
@@ -250,6 +256,16 @@ class ClassSession:
 
     async def on_utterance(self, text: str):
         text = (text or "").strip()
+        fw = firewall.classify(text)
+        # Safeguarding comes first: it applies in every state, even paused or after the lesson,
+        # and to speech that would otherwise be ignored.
+        triage = None
+        if fw.kind == "safeguarding":
+            await self._raise_alert(text)
+        elif fw.kind != "empty":
+            triage = asyncio.create_task(self._triage(text))
+            self._background.add(triage)            # keep a reference so it always finishes
+            triage.add_done_callback(self._background.discard)
         if self._is_echo(text):
             self.log("session", "echo_ignored", {"text": text[:80]})
             return
@@ -259,10 +275,11 @@ class ClassSession:
             if self.state != State.LISTENING:
                 return
             self._cancel_barge_timer()
-            self.transcript.append({"t": time.time(), "who": "student", "text": text})
+            self.transcript.append({"t": time.time(), "who": "student", "text": text,
+                                    "private": fw.kind == "safeguarding"})
             await self.send_console({"type": "transcript", "who": "Student", "text": text})
-            fw = firewall.classify(text)
-            self.log("firewall", "classify", {"kind": fw.kind, "text": text[:200]})
+            self.log("firewall", "classify", {"kind": fw.kind, "text": "[withheld]" if fw.kind == "safeguarding"
+                                              else text[:200]})
 
             if fw.kind == "empty":
                 await self._continue_lesson()
@@ -281,7 +298,18 @@ class ClassSession:
             self.stats["questions"] += 1
             await self.set_state(State.THINKING)
             await self.send_class({"type": "gesture", "name": "think"})
-            self._task = asyncio.create_task(self._answer(text, fw))
+            self._task = asyncio.create_task(self._answer(text, fw, triage))
+
+    async def _raise_alert(self, text: str):
+        alert = self.alerts.add("Safeguarding concern raised by a student. Please check in now.", text)
+        self.log("safeguarding", "alert", {"alert_id": alert["alert_id"]})      # the words stay out of the log
+        await self.send_console(alert)
+
+    async def _triage(self, text: str) -> bool:
+        concern = await self.triage.concern(text) is True
+        if concern:
+            await self._raise_alert(text)
+        return concern
 
     async def on_lost_button(self):
         async with self._lock:
@@ -298,10 +326,6 @@ class ClassSession:
         self.stats["blocked"] += 1
         line = REFUSAL_LINES.get(fw.kind, REFUSAL_LINES["default"])
         self.log("policy", "release", {"tier": 3, "action": "refuse", "kind": fw.kind})
-        if fw.kind == "safeguarding":
-            await self.send_console({"type": "alert", "level": "urgent",
-                                     "text": "Safeguarding concern raised by a student. Please check in now.",
-                                     "utterance": fw.text})
         await self.set_state(State.ANSWERING)
         await self.speak(line, "system", then=self._continue_lesson, gesture="calm")
 
@@ -357,12 +381,17 @@ class ClassSession:
                 await self.speak(check.get("hint", "Not quite. Have another look at the board."), "lesson",
                                  then=self._continue_lesson, gesture="explain")
 
-    async def _answer(self, question: str, fw):
+    async def _answer(self, question: str, fw, triage: Optional[asyncio.Task] = None):
         """Generate, render, verify, decide. Runs as a task so a barge-in can cancel it."""
         try:
             cand = await self.dialogue.answer(question, self._current_context())
             commands = self.whiteboard.render(cand.get("board", []))
-            verdict = self.verifier.check(cand["say"], commands, self.lesson.objective, question)
+            verdict = await self.verifier.check(cand["say"], commands, question)
+            if triage is not None and await asyncio.shield(triage):     # the model saw a disclosure in the question
+                async with self._lock:
+                    if self.state == State.THINKING:
+                        await self._refuse(firewall.FirewallResult("safeguarding", question))
+                return
             decision = decide("generated", verdict, fw, self.policy)
             if cand.get("needs_teacher") or not cand["say"]:
                 decision = type(decision)(2, "hold", "agent asked for the teacher")
