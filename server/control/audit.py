@@ -21,7 +21,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from cryptography.fernet import Fernet, InvalidToken
+try:
+    from cryptography.fernet import Fernet, InvalidToken
+    CRYPTO_ERROR = None
+except ImportError as exc:              # missing, or its library will not load on this computer
+    Fernet, InvalidToken, CRYPTO_ERROR = None, ValueError, exc
 
 GENESIS = "0" * 64
 FIELDS = ("ts", "session", "actor", "action", "detail", "prev")
@@ -103,6 +107,9 @@ class AuditLog:
         self._head_path = self.path.with_name(self.path.name + ".head")
         self._keys_path = self.path.with_name(self.path.name + ".keys")
         if master_key:
+            if CRYPTO_ERROR:            # never fall back to storing student words unencrypted
+                raise RuntimeError("The audit log needs the 'cryptography' package, which does not load here "
+                                   f"({CRYPTO_ERROR}). Try a newer Python, 3.11 or later.")
             self._key = hmac.new(master_key, b"chain", hashlib.sha256).digest()
             self._wrap = Fernet(base64.urlsafe_b64encode(hmac.new(master_key, b"wrap", hashlib.sha256).digest()))
             self._load_day_keys()

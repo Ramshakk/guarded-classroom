@@ -718,6 +718,12 @@ def test_reactions_are_balanced(name, products):
     assert sorted("".join(sorted(r["after"][i]["el"] for i in g)) for g in groups) == products
 
 
+def test_audit_log_refuses_to_run_without_encryption(tmp_path, monkeypatch):
+    monkeypatch.setattr(audit_module, "CRYPTO_ERROR", ImportError("DLL load failed"))
+    with pytest.raises(RuntimeError, match="DLL load failed"):
+        AuditLog(str(tmp_path / "a.jsonl"), KEY)
+
+
 # ------------------------------------------------------------------ live model plumbing
 HTTPX_CLIENT = httpx.AsyncClient
 
