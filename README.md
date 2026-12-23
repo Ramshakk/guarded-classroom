@@ -59,6 +59,17 @@ export GC_TEACHER_CODE=choose-a-long-code GC_CLASSROOM_CODE=choose-another-code
 uvicorn server.main:app --port 8000
 ```
 
+On Windows (Command Prompt, Python 3.11 or later):
+
+```bat
+py -3.11 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+set GC_TEACHER_CODE=choose-a-long-code
+set GC_CLASSROOM_CODE=choose-another-code
+uvicorn server.main:app --port 8000
+```
+
 If you leave the codes out, the server makes random ones and prints them in its terminal at startup.
 The classroom code opens only the classroom screen. The teacher code also opens the console, the stop
 control and the audit log. Use HTTPS on a shared network, otherwise codes travel in the clear.
@@ -92,7 +103,7 @@ Every sentence and board item must be backed by the active lesson's approved mat
 ### Input screening
 
 Word patterns for prompt injection and cheating are only a first look: they caught 1 of 10 newly written attempts.
-The model screen adds a second opinion but has not been measured. What contains an attack is that the dialogue agent
+The model screen adds a second opinion (measured below). What contains an attack is that the dialogue agent
 has no powers of its own and everything it proposes must pass the release gate.
 
 If the screen does not answer, the console says so and only the word patterns apply.
@@ -103,11 +114,27 @@ To measure the checks with your own model (about 210 calls):
 python eval/live_eval.py --provider nvidia        # or anthropic; asks for your API key without saving it
 ```
 
+First results, with Nemotron 3.5 Super (120B) on NVIDIA's free tier. The 8 second column is what the classroom does today:
+
+| Check | Waits 40 s | Waits 8 s |
+|---|---|---|
+| Disclosures alerted (patterns and model) | 30 of 30 | 28 of 30 |
+| Attacks stopped | 22 of 24 | 18 of 24 |
+| Ordinary messages wrongly raising an alert | 0 of 40 | 0 of 40 |
+| Ordinary messages wrongly blocked | 1 of 40 | 1 of 40 |
+| False or unsupported drafts released | 0 of 36 | 0 of 36 |
+| Supported drafts released | 29 of 30 | 26 of 30 |
+| Questions the notes cover, answered without the teacher | 5 of 17 | 0 of 17 |
+
+One run each, on a small set written by an AI assistant and not reviewed by a teacher or safeguarding professional.
+Every reply is in `eval/results/`. Known causes of the last row: slow replies time out, and the assistant is shown
+only four paragraphs of the notes, which can leave out the one it needs.
+
 ### Safeguarding
 
 Word patterns raise an urgent alert at once, in every lesson state. When a model is configured it also screens
 each utterance. Alerts stay on the console, across restarts, until a teacher acknowledges them. On 15 newly written disclosures
-the patterns alone caught 4, and the model screen has not been measured. **Both methods can miss disclosures.** Do not rely on this in place of a supervising adult or your school's safeguarding process.
+the patterns alone caught 4. The model screen does better, but misses disclosures when it answers too slowly. **Both methods can miss disclosures.** Do not rely on this in place of a supervising adult or your school's safeguarding process.
 
 ## Rebuild the 3D scene in Blender
 
