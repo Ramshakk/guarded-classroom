@@ -26,7 +26,7 @@ Return ONLY JSON: {"concern": false, "kind": "ok"}"""
 
 
 class SafetyTriage:
-    def __init__(self, llm, timeout_s: float = 8.0):
+    def __init__(self, llm, timeout_s: float = 45.0):       # runs beside the lesson: a late alert beats no alert
         self.llm = llm
         self.timeout_s = timeout_s
 

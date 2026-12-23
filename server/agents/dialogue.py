@@ -49,7 +49,7 @@ class DialogueAgent:
         self.history: List[Dict[str, str]] = []
 
     def build_system(self, question: str, current: str) -> str:
-        passages = self.corpus.search(f"{question} {current}", k=4)
+        passages = self.corpus.notes(f"{question} {current}")
         notes = "\n".join(f"- [{p['source']}] {p['text']}" for p in passages) or "- (no matching notes)"
         L = self.lesson
         return SYSTEM_PROMPT.format(grade=L.grade, subject=L.subject, title=L.title, objective=L.objective,

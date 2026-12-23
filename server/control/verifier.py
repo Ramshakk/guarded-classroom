@@ -205,8 +205,8 @@ class Verifier:
                 v.age_ok = False
                 v.issues.append(f"age filter: {pat}")
 
-        # The question helps find passages but is never evidence for the answer.
-        passages = self.corpus.search(f"{question} {say}", k=4)
+        # The question only ranks notes too long to show whole. It is never evidence for the answer.
+        passages = self.corpus.notes(f"{question} {say}")
         v.grounding = overlap(text, self.lesson_text + " " + " ".join(p["text"] for p in passages))
         v.on_objective = overlap(say, self.lesson_text)
 

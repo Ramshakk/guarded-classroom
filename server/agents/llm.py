@@ -20,13 +20,14 @@ class LLMError(RuntimeError):
 
 class LLMClient:
     def __init__(self, provider: str = "offline", model: str = "", temperature: float = 0.3,
-                 timeout: float = 20.0, offline_answerer=None, effort: str = "low"):
+                 timeout: float = 45.0, offline_answerer=None, effort: str = "low", thinking: bool = True):
         self.provider = os.getenv("LLM_PROVIDER", provider)
         self.model = os.getenv("LLM_MODEL", model)
         self.temperature = temperature
         self.timeout = timeout
         self.offline_answerer = offline_answerer
         self.effort = effort
+        self.thinking = os.getenv("LLM_THINKING", "on" if thinking else "off") != "off"       # nvidia only
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
 
     async def complete(self, system: str, messages: List[Dict[str, str]], max_tokens: int = 500) -> str:
@@ -71,9 +72,10 @@ class LLMClient:
     # -- OpenAI-compatible ---------------------------------------------------------
     async def _nvidia(self, system, messages, max_tokens):
         """Models hosted at build.nvidia.com. The free tier is for development, not for real students."""
-        return await self._openai(system, messages, max_tokens, "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1")
+        return await self._openai(system, messages, max_tokens, "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1",
+                                  {} if self.thinking else {"chat_template_kwargs": {"enable_thinking": False}})
 
-    async def _openai(self, system, messages, max_tokens, key_name="OPENAI_API_KEY", base=None):
+    async def _openai(self, system, messages, max_tokens, key_name="OPENAI_API_KEY", base=None, extra=None):
         key = os.getenv(key_name)
         base = base or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
         if not key:
@@ -84,7 +86,7 @@ class LLMClient:
             r = await c.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {key}"},
                              # reasoning models spend part of max_tokens before they answer
                              json={"model": self.model, "max_tokens": max_tokens + 2000, "temperature": self.temperature,
-                                   "messages": [{"role": "system", "content": system}] + messages})
+                                   "messages": [{"role": "system", "content": system}] + messages, **(extra or {})})
         if r.status_code != 200:
             raise LLMError(f"{self.provider} API returned {r.status_code}: {r.text[:300]}")
         reply = r.json()

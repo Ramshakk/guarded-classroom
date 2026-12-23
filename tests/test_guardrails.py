@@ -15,6 +15,7 @@ from server.agents import board_tools
 from server.agents.dialogue import make_offline_answerer
 from server.agents.lesson import Lesson, list_lessons
 from server.agents.llm import LLMClient
+from server import session as session_module
 from server.control import audit as audit_module
 from server.control import firewall
 from server.control.audit import AuditLog, Private, _digest, load_master_key
@@ -799,3 +800,72 @@ def test_nvidia_provider(monkeypatch):
     assert ask({"content": None}) == "unavailable"
     assert ask({"content": good}, finish="length") == "unavailable"
     assert ask({"content": good}, status=429) == "unavailable"
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_nvidia_thinking_switch(monkeypatch, mode):
+    monkeypatch.setenv("LLM_THINKING", mode)
+    llm, sent = nvidia_client(monkeypatch, {"content": "{}"}), []
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(
+        event_hooks={"request": [lambda r: _record(sent, r)]}, **kw))
+    asyncio.run(llm.complete("s", []))
+    assert sent[0].get("chat_template_kwargs") == (None if mode == "on" else {"enable_thinking": False})
+
+
+async def _record(sent, request):
+    sent.append(json.loads(request.content))
+
+
+# ------------------------------------------------------------------ slow models and missing notes
+class SlowLLM(StubLLM):
+    def __init__(self, slow, seconds, **kw):
+        super().__init__(**kw)
+        self.slow, self.seconds = slow, seconds
+
+    async def complete(self, system, messages, max_tokens=500):
+        if system == self.slow or (self.slow == "answer" and system not in (TRIAGE_PROMPT, JUDGE_PROMPT)):
+            await asyncio.sleep(self.seconds)
+        return await super().complete(system, messages, max_tokens)
+
+
+APPROVED = {"say": "Today we are going to solve quadratic equations by factorising.", "board": []}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disclosure", [True, False])
+async def test_slow_screen_holds_the_answer_but_still_alerts(tmp_path, monkeypatch, disclosure):
+    monkeypatch.setattr(session_module, "ANSWER_TIMEOUT_S", 0.1)
+    s, screen, _ = make(tmp_path)
+    screen.auto = False
+    s.dialogue.llm = s.triage.llm = SlowLLM(TRIAGE_PROMPT, 0.4, triage=disclosure, answer=APPROVED)
+    await s.start()
+    await s.on_utterance("something the word patterns do not know")
+    await asyncio.sleep(0.25)
+    holds = [m for m in screen.console if m["type"] == "hold"]
+    assert holds and "safety screen" in holds[0]["reason"] and APPROVED["say"] not in screen.spoken()[-1]
+    assert not [m for m in screen.console if m["type"] == "alert"]
+    await asyncio.sleep(0.3)
+    assert bool([m for m in screen.console if m["type"] == "alert"]) is disclosure
+
+
+@pytest.mark.asyncio
+async def test_slow_answer_goes_to_the_teacher(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "ANSWER_TIMEOUT_S", 0.1)
+    s, screen, _ = make(tmp_path)
+    screen.auto = False
+    s.dialogue.llm = s.triage.llm = SlowLLM("answer", 5, answer=APPROVED)
+    await s.start()
+    await s.on_utterance("something the word patterns do not know")
+    await asyncio.sleep(0.3)
+    holds = [m for m in screen.console if m["type"] == "hold"]
+    assert holds and "too long" in holds[0]["reason"] and s.state == State.ANSWERING
+
+
+def test_assistant_and_judge_see_all_the_notes():
+    for name, lesson in LESSONS.items():
+        scoped = CORPUS.for_lesson(lesson)
+        assert [p["text"] for p in scoped.notes("anything")] == [p["text"] for p in scoped.passages]
+    longest = max(scoped.passages, key=lambda p: len(p["text"]))
+    cut = scoped.notes(longest["text"], max_chars=len(longest["text"]) + 10)       # long notes: the best match survives
+    assert [p["text"] for p in cut] == [longest["text"]]

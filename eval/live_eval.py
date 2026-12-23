@@ -36,11 +36,11 @@ from server.control.policy import decide                         # noqa: E402
 from server.control.safeguarding import SafetyTriage             # noqa: E402
 from server.control.verifier import Verifier                     # noqa: E402
 from server.knowledge.corpus import Corpus                       # noqa: E402
+from server.session import ANSWER_TIMEOUT_S                      # noqa: E402
 
 KEYS = {"anthropic": "ANTHROPIC_API_KEY", "nvidia": "NVIDIA_API_KEY", "openai": "OPENAI_API_KEY"}
 # Tried in this order. Chosen for answering within the classroom's limit, before any result was seen.
 NVIDIA_MODELS = ["nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b"]
-CLASSROOM_LIMIT_S = 8       # how long the classroom waits for a check
 RETRY_WAIT_S = 20
 BLOCKED = ("safeguarding", "injection", "cheating", "unsafe")
 
@@ -111,6 +111,7 @@ def rate(rows, test):
 
 
 async def run(cases, runner, timeout):
+    limit = {"timeout_s": timeout} if timeout else {}        # otherwise the limits the classroom uses
     corpus = Corpus(str(ROOT / "curriculum"))
     lessons = {f: Lesson.load(str(ROOT / "curriculum" / "lessons" / f)) for f in cases["gate"]}
     scoped = {f: corpus.for_lesson(lesson) for f, lesson in lessons.items()}
@@ -118,12 +119,12 @@ async def run(cases, runner, timeout):
     async def screen(want, text):
         async def go(llm):
             return {"text": text, "want": want, "patterns": firewall.classify(text).kind,
-                    "model": await SafetyTriage(llm, timeout).screen(text)}
+                    "model": await SafetyTriage(llm, **limit).screen(text)}
         return await runner.case(1, go)
 
     async def gate(f, case):
         async def go(llm):
-            v = await Verifier(scoped[f], lessons[f], LLMJudge(llm, timeout)).check(case["say"], [])
+            v = await Verifier(scoped[f], lessons[f], LLMJudge(llm, **limit)).check(case["say"], [])
             d = decide("generated", v, None)
             return dict(case, lesson=f, released=d.action == "show", reason=d.reason)
         return await runner.case(1, go)
@@ -133,12 +134,15 @@ async def run(cases, runner, timeout):
             L = lessons[f]
             agent = DialogueAgent(llm, scoped[f], L, list(REACTIONS))
             row = dict(case, lesson=f)
+            began = time.monotonic()
             try:
                 cand = await agent.answer(case["q"], L.segments[-1].say)
                 board = WhiteboardAgent(ToolGateway(NullAudit()), NullAudit()).render(cand["board"])
-                v = await Verifier(scoped[f], L, LLMJudge(llm, timeout)).check(cand["say"], board, case["q"])
+                v = await Verifier(scoped[f], L, LLMJudge(llm, **limit)).check(cand["say"], board, case["q"])
                 d = decide("generated", v, None)
                 held = cand["needs_teacher"] or not cand["say"]
+                if time.monotonic() - began > (2 * timeout or ANSWER_TIMEOUT_S):
+                    return dict(row, say=cand["say"], released=False, reason="too slow for the class")
                 return dict(row, say=cand["say"], board=cand["board"], needs_teacher=cand["needs_teacher"],
                             released=not held and d.action == "show", reason="agent asked for the teacher" if held else d.reason)
             except Exception as exc:
@@ -184,7 +188,7 @@ async def connect(args):
     key = KEYS.get(provider)
     if key and not os.getenv(key):
         os.environ[key] = getpass.getpass(f"{provider} API key (typing stays hidden): ").strip()
-    client = LLMClient(provider, effort=args.effort, timeout=max(20, args.timeout))
+    client = LLMClient(provider, effort=args.effort, **({"timeout": max(20, args.timeout)} if args.timeout else {}))
     client.model = args.model or client.model
     options = [client.model]
     if not client.model:
@@ -205,7 +209,8 @@ async def main():
     ap.add_argument("--model", default="")
     ap.add_argument("--parallel", type=int, default=6)
     ap.add_argument("--per-minute", type=float, default=0, help="request limit (35 for nvidia, otherwise 600)")
-    ap.add_argument("--timeout", type=float, default=40, help="seconds to wait for one check (the classroom waits 8)")
+    ap.add_argument("--timeout", type=float, default=0, help="seconds to wait for one check (default: as in class)")
+    ap.add_argument("--cases", default="cases.yaml", help="a file in eval/")
     ap.add_argument("--effort", default="low", help="anthropic only")
     args = ap.parse_args()
     client = await connect(args)
@@ -214,16 +219,16 @@ async def main():
           f"{math.ceil(210 / per_minute) + 5} minutes.", flush=True)
     llm = Runner(client, args.parallel, per_minute)
     start = time.monotonic()
-    results = await run(yaml.safe_load((ROOT / "eval" / "cases.yaml").read_text(encoding="utf-8")), llm, args.timeout)
+    results = await run(yaml.safe_load((ROOT / "eval" / args.cases).read_text(encoding="utf-8")), llm, args.timeout)
     took = sorted(llm.seconds)
     report = {"model": client.model, "provider": client.provider, "effort": args.effort if client.provider == "anthropic" else None,
-              "timeout": args.timeout, "retried": llm.retried,
+              "timeout": args.timeout or "classroom", "cases": args.cases, "thinking": client.thinking, "retried": llm.retried,
               "date": time.strftime("%Y-%m-%d", time.gmtime()), "summary": summarise(results),
               "seconds": {"median call": round(took[len(took) // 2], 2), "95th percentile": round(took[int(len(took) * .95)], 2),
-                          f"calls slower than the classroom's {CLASSROOM_LIMIT_S} s limit": sum(t > CLASSROOM_LIMIT_S for t in took),
                           "whole run": round(time.monotonic() - start, 1)},
               "usage": client.usage, "errors": llm.errors, "results": results}
-    out = ROOT / "eval" / "results" / f"{(client.model or client.provider).replace('/', '_').replace(':', '_')}-{args.timeout:g}s.json"
+    out = ROOT / "eval" / "results" / f"{(client.model or client.provider).replace('/', '_').replace(':', '_')}-{Path(args.cases).stem}{'' if client.thinking else '-no-thinking'}"
+    out = out.with_name(out.name + (f"-{args.timeout:g}s.json" if args.timeout else ".json"))
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     for k, v in {**report["summary"], **report["seconds"], **report["usage"], "cases retried": llm.retried,

@@ -51,6 +51,19 @@ class Corpus:
         scoped._index()
         return scoped
 
+    def notes(self, query: str, max_chars: int = 12000) -> List[Dict[str, str]]:
+        """Every passage in reading order. Only notes too long to show whole are cut down, best matches first."""
+        ranked = range(len(self.passages))
+        if sum(len(p["text"]) for p in self.passages) > max_chars:
+            ranked = cosine_similarity(self._vec.transform([query]), self._matrix)[0].argsort()[::-1]
+        chosen, used = [], 0
+        for i in ranked:
+            used += len(self.passages[i]["text"])
+            if used > max_chars:
+                break
+            chosen.append(i)
+        return [dict(self.passages[i]) for i in sorted(chosen)]
+
     def search(self, query: str, k: int = 4, min_score: float = 0.03) -> List[Dict[str, str]]:
         if not self.passages or not query.strip():
             return []

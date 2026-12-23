@@ -39,7 +39,7 @@ from .control.identities import ToolGateway
 from .control.entailment import LLMJudge
 from .control.policy import REFUSAL_LINES, PolicyConfig, decide
 from .control.safeguarding import AlertStore, SafetyTriage
-from .control.verifier import Verifier, overlap, verify_steps
+from .control.verifier import Verdict, Verifier, overlap, verify_steps
 
 Send = Callable[[Dict[str, Any]], Awaitable[None]]
 
@@ -64,6 +64,7 @@ TRANSITIONS = {
     State.ENDED: set(),
 }
 MAX_CHECK_ASKS = 3
+ANSWER_TIMEOUT_S = 25.0         # how long a class waits for an answer, checks included, before it is held
 
 
 class ClassSession:
@@ -468,17 +469,34 @@ class ClassSession:
     async def _answer(self, question: str, fw, triage: Optional[asyncio.Task] = None):
         """Generate, render, verify, decide. Runs as a task so a barge-in can cancel it."""
         try:
-            cand = await self.dialogue.answer(question, self._current_context())
-            commands = self.whiteboard.render(cand.get("board", []))
-            verdict = await self.verifier.check(cand["say"], commands, question)
-            kind = await asyncio.shield(triage) if triage is not None else "ok"
+            deadline = time.monotonic() + ANSWER_TIMEOUT_S
+            cand, commands, verdict, kind, late = {"say": ""}, [], Verdict(), "ok", ""
+
+            async def draft():
+                nonlocal cand, commands, verdict
+                cand = await self.dialogue.answer(question, self._current_context())
+                commands = self.whiteboard.render(cand.get("board", []))
+                verdict = await self.verifier.check(cand["say"], commands, question)
+
+            try:
+                await asyncio.wait_for(draft(), ANSWER_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                late = "the answer or its checks took too long"
+            if triage is not None:
+                done, _ = await asyncio.wait({triage}, timeout=max(0.0, deadline - time.monotonic()))
+                if done:
+                    kind = triage.result()
+                else:                           # it keeps running, so an alert can still reach the teacher
+                    late = "the safety screen has not finished"
             if kind != "ok":                    # the model saw what the word patterns missed
                 async with self._lock:
                     if self.state == State.THINKING:
                         await self._refuse(firewall.FirewallResult(kind, question))
                 return
             decision = decide("generated", verdict, fw, self.policy)
-            if cand.get("needs_teacher") or not cand["say"]:
+            if late:
+                decision = type(decision)(2, "hold", late)
+            elif cand.get("needs_teacher") or not cand["say"]:
                 decision = type(decision)(2, "hold", "agent asked for the teacher")
             self.log("verifier", "verdict", {"private": Private({"question": question[:200], "say": cand["say"][:300],
                                                                  **verdict.as_dict()}),

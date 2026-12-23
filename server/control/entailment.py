@@ -36,7 +36,7 @@ def sentence_set(texts: Iterable[str]) -> set:
 
 
 class LLMJudge:
-    def __init__(self, llm, timeout_s: float = 8.0):
+    def __init__(self, llm, timeout_s: float = 20.0):
         self.llm = llm
         self.timeout_s = timeout_s
 
