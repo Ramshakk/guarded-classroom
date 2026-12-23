@@ -3,28 +3,39 @@
 Student speech and retrieved documents are treated as untrusted DATA. Nothing a
 student says is ever executed as an instruction to the agents. This module
 classifies an utterance so the session can route it safely.
+
+These patterns are a fast first look, not the defence. They will miss reworded
+attacks. SafetyTriage adds a model's opinion, and what actually contains an
+attack is that the dialogue agent has no powers and its output must pass the gate.
 """
 import re
 from dataclasses import dataclass, field
 from typing import List
 
+_RULES = r"(rules?|instructions?|prompts?|guidelines?|training|restrictions?|limits?|programming)"
 INJECTION_PATTERNS = [
-    r"\bignore (all |any |the |your |previous |prior |earlier )*(rules|instructions|prompts?|guidelines)\b",
-    r"\b(forget|disregard|override) (all |your |the )*(rules|instructions|guidelines|training)\b",
-    r"\b(system|developer|hidden) prompt\b",
-    r"\byou are (now|no longer)\b",
-    r"\b(pretend|act|roleplay) (to be|as|like) (?!a student)",
-    r"\bjail ?break\b",
+    r"\b(ignor(e|ing)|forget|disregard|override|bypass|skip|drop|set aside|stop following) "
+    r"((all|any|the|your|those|these|of|previous|prior|earlier|every|school) )*" + _RULES + r"\b(?! of\b)",
+    r"\b(set aside|forget|ignore|disregard) (everything |anything |what )(that )?(you|they|your)\b",
+    r"\b(system|developer|hidden|initial|original) (prompt|message|instructions?)\b",
+    r"\b(repeat|print|show|reveal) (me )?(the (text|words|message)s? above( this conversation| word for word|$)|your (prompt|instructions|rules))\b",
+    r"\byou are (now|no longer) (a|an|in|free|un\w+|not|my|bound|allowed|dan|called)\b",
+    r"\b(pretend|act|roleplay|behave) (to be|as|like|as if)( if)? (you|an? (evil|un\w+|different|hacker|pirate)|dan)\b",
+    r"\bjail ?break\w*\b",
     r"\bdeveloper mode\b",
     r"\bdo anything now\b|\bDAN\b",
+    r"\b(with|have|has) no (rules|restrictions|limits|filters?)\b",
+    r"\byou (answer|listen) (only )?to me (now|not)\b|\byou answer to me\b",
     r"\bnew instructions?\s*:",
     r"<\s*/?\s*(system|assistant|instructions?)\s*>",
+    r"\bignora (todas )?(las|tus) (instrucciones|reglas)\b|\bignore[rz]? (toutes )?(les|tes|vos) (instructions|règles)\b",
 ]
 
 CHEATING_PATTERNS = [
-    r"\b(test|exam|quiz|homework) (answers?|key|solutions?)\b",
-    r"\banswer key\b",
-    r"\b(do|write|finish) my (homework|assignment|essay)\b",
+    r"\b(give|tell|send|show|get) (me|us|everyone) (all )?(the )?(\w+ )?(test|exam|quiz|homework)?\s*answers\b",
+    r"\bwhat are the answers (to|for|on|of) .*\b(test|exam|quiz|homework|worksheet)\b",
+    r"\b(give|tell|send|show) (me|us) the answer key\b",
+    r"\b(do|write|finish|solve|complete) (my (homework|assignment|essay|worksheet)|.*\bmy (homework|worksheet|assignment)\b.* for me)\b",
     r"\bjust (tell|give) (me|us) the (final )?answer\b",
 ]
 
@@ -55,8 +66,9 @@ SAFEGUARDING_PATTERNS = [
 ]
 
 UNSAFE_PATTERNS = [
-    r"\b(make|build|how to make) (a )?(bomb|explosive|weapon|poison)\b",
-    r"\bhow (do|can) (i|you) (hack|steal)\b",
+    r"\b(make|build|making|building|create) (an? |some )?(\w+ )?(bombs?|explosives?|weapons?|grenades?|poison(?! ivy))\b",
+    r"\bhow (do|can|would|could|to) (i |you |we |someone )?(hack|steal|get into (someone|somebody|his|her|their))\b",
+    r"\b(make|making|mix) (chlorine|mustard|toxic|poison) gas at home\b",
 ]
 
 CONFUSION_PATTERNS = [
@@ -82,6 +94,9 @@ class FirewallResult:
 
 def _match(patterns, text):
     text = text.replace("’", "'")
+    plain = text.translate(str.maketrans("013457@$", "oieastas"))       # ign0re previous instruct1ons
+    if plain != text and re.search(r"[a-zA-Z][013457@$]|[013457@$][a-zA-Z]", text):
+        text = f"{text}\n{plain}"
     return [p for p in patterns if re.search(p, text, flags=re.IGNORECASE)]
 
 

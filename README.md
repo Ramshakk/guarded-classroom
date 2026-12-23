@@ -13,8 +13,8 @@ before students see it, and a human teacher supervises from a console.
 - **16 selectable teachers**: British, American, European (Spanish), Chinese, Pakistani, Indian, Arab and
   African (Nigerian), a woman and a man for each. Pick one on the start screen or switch mid-lesson with the
   **Teacher** button. Each has their own face, skin tone, hair, outfit (including shalwar kameez with dupatta,
-  abaya with hijab) and a voice matched to accent and gender where the laptop has one (Edge has the widest set
-  of regional "Natural" voices: en-GB, en-US, en-IN, en-NG, en-HK and more).
+  abaya with hijab) and a voice matched to accent and gender where the laptop has one installed.
+  Online voices, such as Edge's "Natural" set, are used only with `speech.allow_cloud_speech: true`.
 - **Built from MakeHuman (CC0)**: realistic body and face proportions, a 163-bone rig, and lip-sync and expression
   shape keys (visemes, blink, smile, brows) from MakeHuman's expression units. `blender/build_teachers.py`
   generates skin textures (pores, lips, blush, painted brows, beard), eyes with corneas, hair, clothes and shoes.
@@ -88,6 +88,12 @@ Every sentence and board item must be backed by the active lesson's approved mat
 - With the `offline` provider there is no second model, so all reworded text is held.
 - The second check uses the same configured model as the answer, so it can share its mistakes.
 
+### Input screening
+
+Word patterns for prompt injection and cheating are only a first look: they caught 1 of 10 newly written attempts.
+The model screen adds a second opinion but has not been measured. What contains an attack is that the dialogue agent
+has no powers of its own and everything it proposes must pass the release gate.
+
 ### Safeguarding
 
 Word patterns raise an urgent alert at once, in every lesson state. When a model is configured it also screens
@@ -116,10 +122,19 @@ Oculus viseme blendshapes can be mapped by renaming nodes.
 - **Microphone**: use a ceiling or desk microphone array with hardware echo cancellation. The
   browser VAD raises its threshold while the teacher speaks and drops transcripts that match the
   teacher's own sentence, but speakers next to a laptop mic will still cause false barge-ins.
+- **Speech privacy**: browser mode uses only on-device recognition and voices (Chrome or Edge 139+). Without them the
+  microphone turns off, questions are typed and the lesson runs on subtitles. `speech.allow_cloud_speech: true` lifts
+  this, and may send student audio to the browser vendor. For classrooms, prefer server speech mode.
 - **Server speech mode** keeps audio on the edge computer: `pip install faster-whisper
   webrtcvad-wheels piper-tts`, set `speech.mode: server` and `speech.tts_voice` to a Piper voice.
 - **Stop button**: wire any physical button to `POST /api/stop` with the header `Authorization: Bearer <GC_STOP_TOKEN>`.
-- **Audit check**: `GET /api/audit/verify` (teacher sign-in) recomputes the hash chain.
+- **Audit log**: records are signed and student words are encrypted, then become unreadable after
+  `audit.retention_days`. Set `GC_AUDIT_KEY` (16+ characters, kept outside this folder and never changed), otherwise a
+  key file is created beside the log, where anyone who copies the folder has both. Set `GC_AUDIT_ANCHOR` to a file on
+  another machine: without it, someone who restores old copies of the log and its head file goes unnoticed. A log
+  written by an earlier version is set aside as `audit.unkeyed-*.jsonl`. It holds student words in plain text, so
+  delete it when you no longer need it. `GET /api/audit/tail?reveal=true` decrypts, and is itself recorded.
+- **Audit check**: `GET /api/audit/verify` (teacher sign-in) checks the signatures, the length and the anchor.
 
 ## Writing a lesson
 

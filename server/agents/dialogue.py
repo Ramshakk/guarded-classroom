@@ -63,9 +63,12 @@ class DialogueAgent:
         data.setdefault("board", [])
         data.setdefault("needs_teacher", False)
         data["say"] = str(data.get("say", "")).strip()
-        self.history += [{"role": "user", "content": f"Student: {question}"},
-                         {"role": "assistant", "content": json.dumps({"say": data["say"]})}]
         return data
+
+    def remember(self, question: str, say: str):
+        """Only what the class actually heard becomes conversation history."""
+        self.history += [{"role": "user", "content": f"Student: {question}"},
+                         {"role": "assistant", "content": json.dumps({"say": say})}]
 
 
 def make_offline_answerer(lesson, corpus):

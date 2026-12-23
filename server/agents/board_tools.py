@@ -14,37 +14,31 @@ import sympy as sp
 from ..control.safemath import MathSyntaxError, parse_math
 from ..control.verifier import verify_steps
 
+
+def _atoms(spec: str) -> List[Dict[str, Any]]:
+    return [{"el": el, "x": float(x), "y": float(y)} for el, x, y in (a.split() for a in spec.split(","))]
+
+
 # Curated reactions: atoms, bonds before/after and a one-line caption.
 # Coordinates are in board units (0..1). Only reactions listed here can be shown.
 REACTIONS: Dict[str, Dict[str, Any]] = {
     "sodium_water": {
         "equation": r"2\,\mathrm{Na} + 2\,\mathrm{H_2O} \rightarrow 2\,\mathrm{NaOH} + \mathrm{H_2}",
         "caption": "Sodium gives its outer electron to water: hydrogen gas bubbles off and heat is released.",
-        "before": [
-            {"el": "Na", "x": 0.15, "y": 0.55}, {"el": "O", "x": 0.42, "y": 0.55},
-            {"el": "H", "x": 0.37, "y": 0.42}, {"el": "H", "x": 0.47, "y": 0.42},
-        ],
-        "after": [
-            {"el": "Na", "x": 0.62, "y": 0.55}, {"el": "O", "x": 0.72, "y": 0.55},
-            {"el": "H", "x": 0.80, "y": 0.47}, {"el": "H", "x": 0.88, "y": 0.30},
-        ],
-        "bonds_before": [[1, 2], [1, 3]],
-        "bonds_after": [[0, 1], [1, 2]],
+        # 2 Na and 2 H2O become 2 NaOH and one H2: the same eight atoms, in the same order, on both sides
+        "before": _atoms("Na .08 .52, Na .08 .84, O .28 .58, H .22 .42, H .34 .42, O .28 .88, H .22 .72, H .34 .72"),
+        "after": _atoms("Na .62 .54, Na .62 .84, O .70 .54, H .77 .54, H .88 .24, O .70 .84, H .77 .84, H .94 .24"),
+        "bonds_before": [[2, 3], [2, 4], [5, 6], [5, 7]],
+        "bonds_after": [[0, 2], [2, 3], [1, 5], [5, 6], [4, 7]],
         "effects": ["bubbles", "heat"],
     },
     "hydrogen_oxygen": {
         "equation": r"2\,\mathrm{H_2} + \mathrm{O_2} \rightarrow 2\,\mathrm{H_2O}",
         "caption": "Hydrogen and oxygen molecules break apart and rebuild as water, releasing energy.",
-        "before": [
-            {"el": "H", "x": 0.12, "y": 0.45}, {"el": "H", "x": 0.18, "y": 0.45},
-            {"el": "O", "x": 0.30, "y": 0.55}, {"el": "O", "x": 0.38, "y": 0.55},
-        ],
-        "after": [
-            {"el": "H", "x": 0.66, "y": 0.45}, {"el": "O", "x": 0.72, "y": 0.55},
-            {"el": "H", "x": 0.78, "y": 0.45}, {"el": "O", "x": 0.88, "y": 0.55},
-        ],
-        "bonds_before": [[0, 1], [2, 3]],
-        "bonds_after": [[0, 1], [1, 2]],
+        "before": _atoms("H .08 .36, H .14 .36, H .08 .72, H .14 .72, O .28 .54, O .36 .54"),
+        "after": _atoms("H .62 .30, H .74 .30, H .80 .62, H .92 .62, O .68 .46, O .86 .78"),
+        "bonds_before": [[0, 1], [2, 3], [4, 5]],
+        "bonds_after": [[4, 0], [4, 1], [5, 2], [5, 3]],
         "effects": ["flash"],
     },
 }

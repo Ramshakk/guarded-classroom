@@ -30,7 +30,7 @@ from . import auth as access
 from .agents.dialogue import make_offline_answerer
 from .agents.lesson import Lesson, list_lessons
 from .agents.llm import LLMClient
-from .control.audit import AuditLog, verify_chain
+from .control.audit import AuditLog, load_master_key
 from .control.policy import PolicyConfig
 from .control.safeguarding import AlertStore
 from .knowledge.corpus import Corpus
@@ -44,7 +44,9 @@ auth = access.Auth()
 app.add_middleware(GZipMiddleware, minimum_size=2048)     # teacher GLBs shrink by about half
 app.mount("/web", StaticFiles(directory=ROOT / "web"), name="web")
 
-audit = AuditLog(str(ROOT / CFG["audit"]["path"]))
+_audit_path = ROOT / CFG["audit"]["path"]
+audit = AuditLog(str(_audit_path), load_master_key(_audit_path.parent), CFG["audit"].get("retention_days", 30),
+                 os.getenv("GC_AUDIT_ANCHOR"))
 corpus = Corpus(str(ROOT / "curriculum"), audit)
 alerts = AlertStore(str((ROOT / CFG["audit"]["path"]).with_name("open_alerts.json")))
 
@@ -79,7 +81,7 @@ class Hub:
         for ws in dead:
             self.consoles.discard(ws)
 
-    def new_session(self, lesson_file: str) -> ClassSession:
+    async def new_session(self, lesson_file: str) -> ClassSession:
         if lesson_file not in {l["file"] for l in list_lessons(str(ROOT / "curriculum" / "lessons"))}:
             raise ValueError("unknown lesson")
         lesson = Lesson.load(str(ROOT / "curriculum" / "lessons" / lesson_file))
@@ -87,6 +89,8 @@ class Hub:
         llm = LLMClient(llm_cfg.get("provider", "offline"), llm_cfg.get("model", ""),
                         temperature=llm_cfg.get("temperature", 0.3),
                         offline_answerer=make_offline_answerer(lesson, corpus))
+        if self.session is not None:
+            await self.session.close()          # or its timers would keep talking over the new lesson
         ctl = CFG["control"]
         self.session = ClassSession(
             lesson, corpus, llm, audit, self.send_class, self.send_console,
@@ -101,7 +105,7 @@ class Hub:
 
 
 hub = Hub()
-audit.subscribe(lambda rec: asyncio.get_event_loop().create_task(hub.send_console({"type": "audit", "record": rec}))
+audit.subscribe(lambda rec: asyncio.get_event_loop().create_task(hub.send_console({"type": "audit", "record": audit.view(rec)}))
                 if hub.consoles else None)
 
 
@@ -154,6 +158,7 @@ async def console_page(request: Request):
 @app.get("/api/config", dependencies=ANY_ROLE)
 async def public_config():
     return {"speech_mode": CFG["speech"]["mode"], "echo_guard": CFG["speech"].get("echo_guard", True),
+            "allow_cloud_speech": CFG["speech"].get("allow_cloud_speech", False),
             "vad": CFG["speech"].get("browser_vad", {}), "llm_provider": CFG["llm"]["provider"]}
 
 
@@ -173,13 +178,39 @@ async def hardware_stop(request: Request):
 
 @app.get("/api/audit/verify", dependencies=TEACHER)
 async def audit_verify():
-    ok, line = verify_chain(str(ROOT / CFG["audit"]["path"]))
+    ok, line = audit.verify()
     return {"ok": ok, "first_break_line": line, "quarantined_notes": len(corpus.quarantined)}
 
 
 @app.get("/api/audit/tail", dependencies=TEACHER)
-async def audit_tail(n: int = 50):
-    return JSONResponse(audit.tail(n))
+async def audit_tail(n: int = 50, reveal: bool = False):
+    """Student words are masked unless reveal is asked for, and asking is itself recorded."""
+    if reveal:
+        audit.write("teacher", "audit.revealed", {"records": n})
+    return JSONResponse(audit.tail(n, reveal))
+
+
+BAD_MESSAGE = (ValueError, KeyError, TypeError, AttributeError)
+
+
+async def classroom_message(data: dict):
+    t, s = data.get("type"), hub.session
+    if t == "start":
+        s = await hub.new_session(data.get("lesson", CFG["classroom"]["default_lesson"]))
+        teacher = str(data.get("teacher", ""))[:40]
+        s.log("teacher", "teacher.selected", {"teacher": teacher})
+        await hub.send_console({"type": "session", "id": s.id, "lesson": s.lesson.title, "teacher": teacher})
+        asyncio.create_task(s.start())
+    elif s is None:
+        return
+    elif t == "speech_done":
+        asyncio.create_task(s.on_speech_done(int(data["id"])))
+    elif t == "barge_in":
+        asyncio.create_task(s.on_barge_in())
+    elif t == "utterance" and data.get("final", True):
+        asyncio.create_task(s.on_utterance(str(data.get("text", ""))[:2000]))
+    elif t == "lost":
+        asyncio.create_task(s.on_lost_button())
 
 
 @app.websocket("/ws/classroom")
@@ -200,25 +231,13 @@ async def ws_classroom(ws: WebSocket):
                 if msg.get("type") == "websocket.disconnect":
                     break
                 continue
-            data = json.loads(msg["text"])
-            t = data.get("type")
-            s = hub.session
-            if t == "start":
-                s = hub.new_session(data.get("lesson", CFG["classroom"]["default_lesson"]))
-                s.log("teacher", "teacher.selected", {"teacher": data.get("teacher", "")})
-                await hub.send_console({"type": "session", "id": s.id, "lesson": s.lesson.title,
-                                        "teacher": data.get("teacher", "")})
-                asyncio.create_task(s.start())
-            elif s is None:
-                continue
-            elif t == "speech_done":
-                asyncio.create_task(s.on_speech_done(int(data["id"])))
-            elif t == "barge_in":
-                asyncio.create_task(s.on_barge_in())
-            elif t == "utterance" and data.get("final", True):
-                asyncio.create_task(s.on_utterance(data.get("text", "")))
-            elif t == "lost":
-                asyncio.create_task(s.on_lost_button())
+            try:
+                await classroom_message(json.loads(msg["text"]))
+            except BAD_MESSAGE as exc:              # one bad message must not end the class
+                audit.write("server", "bad_message", {"error": type(exc).__name__})
+                await ws.send_text(json.dumps({"type": "error", "text": "That request was not understood."}))
+            except ImportError as exc:
+                await ws.send_text(json.dumps({"type": "error", "text": f"Server speech is not installed ({exc.name})."}))
     except WebSocketDisconnect:
         pass
     finally:
@@ -240,12 +259,17 @@ async def ws_console(ws: WebSocket):
         await ws.send_text(json.dumps({"type": "state", "state": hub.session.state.value}))
     try:
         while True:
-            data = json.loads(await ws.receive_text())
-            if data.get("type") == "ack_alert":
-                if alerts.acknowledge(data.get("alert_id", "")):
+            try:
+                data = json.loads(await ws.receive_text())
+                command, hold_id, text = (str(data.get(k, "")) for k in ("type", "hold_id", "text"))
+            except BAD_MESSAGE as exc:
+                audit.write("server", "bad_message", {"error": type(exc).__name__})
+                continue
+            if command == "ack_alert":
+                if alerts.acknowledge(str(data.get("alert_id", ""))):
                     audit.write("teacher", "alert.acknowledged", {"alert_id": data["alert_id"]})
                     await hub.send_console({"type": "alert_ack", "alert_id": data["alert_id"]})
             elif hub.session:
-                await hub.session.teacher(data.get("type", ""), data.get("hold_id", ""), data.get("text", ""))
+                await hub.session.teacher(command, hold_id, text)
     except WebSocketDisconnect:
         hub.consoles.discard(ws)

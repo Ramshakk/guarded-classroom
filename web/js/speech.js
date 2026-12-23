@@ -8,13 +8,19 @@
 //   3. the transcript (Web Speech API, or server ASR) follows as an utterance.
 // While the teacher speaks the VAD threshold is raised and transcripts that
 // match the teacher's own sentence are dropped (speaker echo).
+//
+// Privacy: browsers often send recognition audio, and text for "online" voices,
+// to a cloud service. Unless allow_cloud_speech is set, only on-device
+// recognition and on-device voices are used. If the browser has none, the mic
+// transcript is off (the text box still works) and the lesson runs on subtitles.
 
 export class Speech {
-  constructor({ onBargeIn, onUtterance, onInterim, onSpeechDone, avatar, config, sendAudio }) {
-    this.cb = { onBargeIn, onUtterance, onInterim, onSpeechDone, sendAudio };
+  constructor({ onBargeIn, onUtterance, onInterim, onSpeechDone, onMicStatus, avatar, config, sendAudio }) {
+    this.cb = { onBargeIn, onUtterance, onInterim, onSpeechDone, onMicStatus, sendAudio };
     this.avatar = avatar;
     this.cfg = Object.assign({ threshold_db: -42, threshold_db_while_talking: -30, min_voiced_ms: 220 },
                              config.vad || {});
+    this.allowCloud = config.allow_cloud_speech === true;
     this.mode = config.speech_mode || "browser";
     this.echoGuard = config.echo_guard !== false;
     this.current = null;          // {id, text}
@@ -34,8 +40,8 @@ export class Speech {
   }
 
   _pickVoice() {
-    const voices = speechSynthesis.getVoices();
-    if (!voices.length) return;
+    const voices = speechSynthesis.getVoices().filter((v) => this.allowCloud || v.localService);
+    if (!voices.length) { this.voice = null; return; }
     const pref = this.voicePref || { langs: ["en-GB"], gender: "female" };
     const FEMALE = /female|woman|sonia|libby|maisie|jenny|aria|michelle|ana\b|emma|ava|neerja|swara|ezinne|leah|clara|natasha|hannah|yan\b|luna|zira|hazel|susan|heera|samantha|karen|moira|tessa|veena|fiona|serena|victoria|kathy|salma|uzma|fatima|hala|zariyah|amira|xiaoxiao|rosa|elena|abigail|nancy|sara|olivia|bella|libby|joanna|kimberly|ivy|kendra|amy|emily|isla|nia|asilia|imani|thandi|leni|mia|kajal|aditi|raveena/i;
     const MALE = /\bmale|\bman\b|ryan|thomas|guy|davis|andrew|brian|christopher|eric|roger|steffan|prabhat|abeo|luke|william|\bsam\b|wayne|connor|mitchell|liam|daniel|alex\b|fred|rishi|aaron|arthur|oliver|george|david|mark|ravi|salman|asad|hamed|omar|yunjian|yunxi|alvaro|jorge|jason|tony|steve|matthew|joey|justin|kevin|brandon|elliot|chilemba|ken\b|kunal|madhur/i;
@@ -54,7 +60,7 @@ export class Speech {
       if (/natural|neural|online|premium|enhanced/i.test(v.name)) score += 15;
       if (score > bestScore) { bestScore = score; best = v; }
     }
-    this.voice = best || voices.find((v) => /^en/i.test(v.lang)) || voices[0];
+    this.voice = best || voices.find((v) => /^en/i.test(v.lang)) || null;
     // if only an opposite-gender voice exists, shift the pitch a little
     this.pitch = best && avoid.test(best.name) ? (pref.gender === "male" ? 0.75 : 1.25) : 1.0;
   }
@@ -75,7 +81,7 @@ export class Speech {
     this.micOn = true;
     this._vadLoop();
     if (this.mode === "server") await this._startPcmStream(src);
-    else this._startRecognition();
+    else await this._startRecognition();
   }
 
   setMic(on) {
@@ -101,11 +107,55 @@ export class Speech {
     requestAnimationFrame(tick);
   }
 
-  _startRecognition() {
+  // Some browser builds crash the whole page inside the on-device speech check, which no try/catch can stop.
+  // A marker left behind by an earlier check means that happened, so skip speech instead of crashing again.
+  async _guardedLocalLanguage(SR) {
+    const KEY = "gc_speech_check";
+    try {
+      if (localStorage.getItem(KEY)) return null;
+      localStorage.setItem(KEY, "running");
+    } catch (_) {}
+    // closing or reloading the page mid-check is not a crash
+    const clear = () => { try { localStorage.removeItem(KEY); } catch (_) {} };
+    addEventListener("pagehide", clear, { once: true });
+    try { return await this._localLanguage(SR); } finally { clear(); removeEventListener("pagehide", clear); }
+  }
+
+  // On-device recognition for one of these languages, downloading its language pack if needed.
+  async _localLanguage(SR) {
+    if (!SR.available || !("processLocally" in SR.prototype)) return null;
+    const timeLimit = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("timed out")), ms))]);
+    const pending = [];
+    for (const lang of ["en-GB", "en-US"]) {
+      try {
+        const state = await timeLimit(SR.available({ langs: [lang], processLocally: true }), 5000);
+        if (state === "available") return lang;
+        if (state !== "unavailable") pending.push(lang);
+      } catch (e) { console.warn("on-device speech check failed:", e); }
+    }
+    for (const lang of pending) {
+      try {
+        this.cb.onMicStatus?.("Downloading on-device speech…");
+        if (await timeLimit(SR.install({ langs: [lang], processLocally: true }), 90000)) return lang;
+      } catch (e) { console.warn("on-device speech install failed:", e); }
+    }
+    return null;
+  }
+
+  async _startRecognition() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { console.warn("Web Speech API not available: use the text box, or speech.mode: server"); return; }
+    const lang = SR && (await this._guardedLocalLanguage(SR));
+    if (!SR || (!lang && !this.allowCloud)) {
+      // No transcript means a barge-in could never be answered, so switch the microphone off altogether.
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.micOn = false; this.recFatal = true;
+      this.cb.onMicStatus?.("No on-device speech recognition in this browser: type questions instead", true);
+      return;
+    }
     const rec = new SR();
-    rec.lang = "en-GB";
+    rec.lang = lang || "en-GB";
+    if (lang) rec.processLocally = true;
+    this.cb.onMicStatus?.("");
     rec.continuous = true;
     rec.interimResults = true;
     rec.onresult = (e) => {
@@ -123,7 +173,8 @@ export class Speech {
     rec.onend = () => { if (this.micOn && !this.recFatal) { try { rec.start(); } catch (_) {} } };
     rec.onerror = (e) => {
       if (["audio-capture", "not-allowed", "service-not-allowed"].includes(e.error)) {
-        this.recFatal = true;          // no microphone or permission: stop retrying, the text box still works
+        this.recFatal = true; this.micOn = false;
+        this.cb.onMicStatus?.("Speech recognition is unavailable: type questions instead", true);          // no microphone or permission: stop retrying, the text box still works
         console.warn("speech recognition unavailable:", e.error);
       } else if (e.error !== "no-speech" && e.error !== "aborted") console.warn("speech recognition:", e.error);
     };
@@ -179,24 +230,33 @@ export class Speech {
       this.audioEl.src = `data:${item.mime};base64,${item.audio_b64}`;
       this.audioEl.onended = done;
       this.audioEl.play().then(() => this.avatar.playVisemes(item.visemes || [], item.duration || 2))
-        .catch(() => done());
+        .catch(() => this._subtitleOnly(item, done));
       return;
     }
+    if (!this.voice) { this._subtitleOnly(item, done); return; }
     const u = new SpeechSynthesisUtterance(item.text);
-    if (this.voice) u.voice = this.voice;
+    u.voice = this.voice;
     u.rate = 0.97; u.pitch = this.pitch || 1.0;
     u.onstart = () => this.avatar.playText(item.text);
     u.onboundary = (e) => { if (e.name === "word") this.avatar.syncWord(item.text, e.charIndex); };
     u.onend = done;
-    u.onerror = done;
+    u.onerror = () => { if (this.current?.id === item.id) this._subtitleOnly(item, done); };
     speechSynthesis.speak(u);
     // Chrome sometimes never fires onend; guard with a generous timeout
-    const guard = setTimeout(() => { if (this.current?.id === item.id && !speechSynthesis.speaking) done(); },
+    const guard = setTimeout(() => { if (this.current?.id === item.id && !this.silentTimer && !speechSynthesis.speaking) done(); },
                              Math.max(4000, item.text.length * 110));
     u.addEventListener("end", () => clearTimeout(guard));
   }
 
+  // No usable voice: keep the subtitle up for as long as saying it would take, so the lesson keeps its pace.
+  _subtitleOnly(item, done) {
+    clearTimeout(this.silentTimer);
+    this.avatar.playText(item.text);
+    this.silentTimer = setTimeout(() => { this.silentTimer = null; done(); }, Math.max(1500, item.text.length * 70));
+  }
+
   stop(markCancelled = true) {
+    clearTimeout(this.silentTimer); this.silentTimer = null;
     if (this.current && markCancelled) this.cancelled.add(this.current.id);
     this.current = null;
     speechSynthesis.cancel();

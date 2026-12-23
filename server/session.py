@@ -7,7 +7,8 @@ States
   THINKING   an answer is being generated and verified
   ANSWERING  speaking a released answer
   PAUSED     the human teacher paused the class
-  ENDED      lesson finished or stopped
+  ENDED      lesson finished or stopped: nothing restarts it, start a new session
+TRANSITIONS lists every allowed change of state; anything else is a bug and raises.
 
 Interruption contract
   1. The browser detects student voice and stops the teacher's audio locally
@@ -21,17 +22,19 @@ Interruption contract
 """
 import asyncio
 import itertools
+import re
 import time
 import uuid
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from .agents.assessment import ConfusionTracker, grade_check
+from .agents.assessment import ConfusionTracker, grade_check, is_clarifying
 from .agents.board_tools import REACTIONS, TOOLS
 from .agents.dialogue import DialogueAgent
 from .agents.lesson import Cursor, Lesson, split_sentences
 from .agents.whiteboard import WhiteboardAgent
 from .control import firewall
+from .control.audit import Private
 from .control.identities import ToolGateway
 from .control.entailment import LLMJudge
 from .control.policy import REFUSAL_LINES, PolicyConfig, decide
@@ -49,6 +52,18 @@ class State(str, Enum):
     ANSWERING = "ANSWERING"
     PAUSED = "PAUSED"
     ENDED = "ENDED"
+
+
+TRANSITIONS = {
+    State.IDLE: {State.TEACHING, State.ENDED},
+    State.TEACHING: {State.TEACHING, State.LISTENING, State.PAUSED, State.ENDED},
+    State.LISTENING: {State.TEACHING, State.LISTENING, State.THINKING, State.ANSWERING, State.PAUSED, State.ENDED},
+    State.THINKING: {State.TEACHING, State.LISTENING, State.ANSWERING, State.PAUSED, State.ENDED},
+    State.ANSWERING: {State.TEACHING, State.LISTENING, State.PAUSED, State.ENDED},
+    State.PAUSED: {State.TEACHING, State.ENDED},
+    State.ENDED: set(),
+}
+MAX_CHECK_ASKS = 3
 
 
 class ClassSession:
@@ -80,7 +95,9 @@ class ClassSession:
 
         self.state = State.IDLE
         self.cursor = Cursor()
-        self.mode = "lesson"                 # lesson | check
+        self._check: Optional[Dict[str, Any]] = None      # a check question the class still has to answer
+        self._check_asks = 0
+        self._check_sid = 0
         self._ids = itertools.count(1)
         self._speaking: Optional[Dict[str, Any]] = None
         self._after_speech: Dict[int, Callable[[], Awaitable[None]]] = {}
@@ -88,16 +105,24 @@ class ClassSession:
         self._barge_timer: Optional[asyncio.Task] = None
         self._lock = asyncio.Lock()
         self._resume_prefix = ""
+        self._resumable = False              # the sentence being spoken must be repeated if cut off
+        self._delivering: Optional[Dict[str, Any]] = None  # a teacher-approved item being spoken
         self.holds: Dict[str, Dict[str, Any]] = {}
         self._pending_interjections: List[Dict[str, Any]] = []
         self.stats = {"questions": 0, "blocked": 0, "held": 0, "reexplained": 0, "interruptions": 0}
         self.transcript: List[Dict[str, Any]] = []
+
+    @property
+    def mode(self) -> str:
+        return "check" if self._check else "lesson"
 
     # ------------------------------------------------------------------ utils
     def log(self, actor, action, detail=None):
         self.audit.write(actor, action, detail or {}, self.id)
 
     async def set_state(self, state: State):
+        if state not in TRANSITIONS[self.state]:
+            raise RuntimeError(f"illegal transition {self.state.value} -> {state.value}")
         self.state = state
         msg = {"type": "state", "state": state.value, "cursor": [self.cursor.segment, self.cursor.sentence]}
         await self.send_class(msg)
@@ -108,6 +133,7 @@ class ClassSession:
         sid = next(self._ids)
         item = {"type": "speak", "id": sid, "text": text, "source": source, "gesture": gesture}
         self._speaking = item
+        self._resumable = then == self._sentence_done
         if then:
             self._after_speech[sid] = then
         self.transcript.append({"t": time.time(), "who": "teacher_ai", "text": text, "source": source})
@@ -136,9 +162,32 @@ class ClassSession:
             self._barge_timer.cancel()
         self._barge_timer = None
 
+    async def _halt(self, resume_prefix: str):
+        """Stop everything in progress so a new state can start clean (lock held).
+
+        A cut-off lesson sentence is repeated later, and a cut-off approved answer stays queued.
+        """
+        self._cancel_task()
+        self._cancel_barge_timer()
+        self._after_speech.clear()
+        if self._speaking and self._resumable:
+            self._resume_prefix = resume_prefix
+        self._speaking, self._delivering, self._check_sid = None, None, 0
+        await self.send_class({"type": "stop_speaking"})
+
+    async def close(self):
+        """Retire this session because another one is starting. Running safety screens still finish."""
+        async with self._lock:
+            self._cancel_task()
+            self._cancel_barge_timer()
+            self._after_speech.clear()
+            self.state = State.ENDED
+
     # --------------------------------------------------------------- lesson flow
     async def start(self):
         async with self._lock:
+            if self.state != State.IDLE:
+                return
             self.log("teacher", "lesson.start", {"lesson": self.lesson.id})
             await self.board([TOOLS["board.clear"](), TOOLS["board.title"](self.lesson.title)])
             await self.set_state(State.TEACHING)
@@ -149,10 +198,10 @@ class ClassSession:
         if self.state != State.TEACHING:
             return
         if self._pending_interjections:
-            item = self._pending_interjections.pop(0)
+            item = self._delivering = self._pending_interjections[0]     # leaves the queue once fully spoken
             await self.board(item.get("board", []))
             lead = f"Earlier someone asked: {item['question']} " if item.get("question") else ""
-            await self.speak(lead + item["say"], "answer", then=self._continue_lesson, gesture="explain")
+            await self.speak(lead + item["say"], "answer", then=self._delivered, gesture="explain")
             return
         seg = self._current_segment()
         if seg is None:
@@ -170,6 +219,24 @@ class ClassSession:
         gesture = "point_board" if seg.board and self.cursor.sentence == 0 else "talk"
         await self.speak(text, "lesson", then=self._sentence_done, gesture=gesture)
 
+    async def _delivered(self):
+        item, self._delivering = self._delivering, None
+        if item in self._pending_interjections:
+            self._pending_interjections.remove(item)
+            if item.get("question"):
+                self.dialogue.remember(item["question"], item["say"])
+        await self._continue_lesson()
+
+    async def _ask_check(self):
+        """Ask (or, after a detour, repeat) the open check question."""
+        self._check_asks += 1
+        question = self._check["question"]
+        await self.speak(question, "lesson", gesture="ask")
+        self._check_sid = self._speaking["id"]
+        await self.set_state(State.LISTENING)
+        # thinking time starts when the question has been spoken; this longer wait covers a lost speech_done
+        self._start_barge_timer(self.barge_timeout_s * 2 + len(question) / 8, silence_signal=True)
+
     async def _sentence_done(self):
         seg = self._current_segment()
         self.cursor.sentence += 1
@@ -177,24 +244,29 @@ class ClassSession:
             check = self.lesson.check_after(seg.id)
             self.cursor = Cursor(self.cursor.segment + 1, 0)
             if check:
-                self.mode = "check"
-                self._active_check = check
-                await self.speak(check["question"], "lesson", gesture="ask")
-                await self.set_state(State.LISTENING)
-                self._start_barge_timer(self.barge_timeout_s * 2, silence_signal=True)
+                self._check, self._check_asks = check, 0
+                await self._ask_check()
                 return
         await self._advance()
 
     async def _continue_lesson(self):
         await self.set_state(State.TEACHING)
+        if self._check and self._check_asks < MAX_CHECK_ASKS:
+            await self._ask_check()
+            return
+        self._check = None
         await self._advance()
 
     async def _finish(self):
         await self.set_state(State.ENDED)
         await self.speak("That's the end of today's lesson. Well done, everyone.", "system", gesture="wave")
+        await self._report()
+
+    async def _report(self):
         summary = self.summary()
-        self.log("session", "lesson.end", summary)
-        await self.send_console({"type": "summary", "summary": summary})
+        self.log("session", "lesson.end", Private(summary))
+        # noting the head on paper is a free external anchor
+        await self.send_console({"type": "summary", "summary": dict(summary, audit_head=self.audit.checkpoint())})
 
     def summary(self) -> Dict[str, Any]:
         return {"lesson": self.lesson.id, **self.stats,
@@ -207,6 +279,10 @@ class ClassSession:
         async with self._lock:
             if self._speaking and self._speaking["id"] == sid:
                 self._speaking = None
+            if sid == self._check_sid and self.state == State.LISTENING and self._check:
+                self._check_sid = 0
+                self._start_barge_timer(self.barge_timeout_s * 2, silence_signal=True)
+                return
             cont = self._after_speech.pop(sid, None)
             if cont and self.state in (State.TEACHING, State.ANSWERING):
                 await cont()
@@ -217,12 +293,7 @@ class ClassSession:
                 return
             self.stats["interruptions"] += 1
             interrupted = self._speaking
-            self._speaking = None
-            self._after_speech.clear()
-            self._cancel_task()
-            await self.send_class({"type": "stop_speaking"})
-            if interrupted and interrupted["source"] == "lesson" and self.mode == "lesson":
-                self._resume_prefix = "As I was saying, "
+            await self._halt("As I was saying, ")
             self.log("session", "barge_in", {"cursor": [self.cursor.segment, self.cursor.sentence],
                                              "interrupted": (interrupted or {}).get("text", "")[:120]})
             await self.set_state(State.LISTENING)
@@ -240,10 +311,14 @@ class ClassSession:
             async with self._lock:
                 if self.state != State.LISTENING:
                     return
+                self._barge_timer = None        # this timer is done: starting the next one must not cancel it
                 if silence_signal:
                     self.confusion.add("silence", "no reply to check question")
-                    self.mode = "lesson"
-                    await self.speak("No worries, let's look at it together as we go.", "system")
+                    self._check = None
+                    await self.set_state(State.ANSWERING)
+                    await self.speak("No worries, let's look at it together as we go.", "system",
+                                     then=self._continue_lesson)
+                    return
                 self.log("session", "barge_timeout", {})
                 await self._continue_lesson()
 
@@ -251,6 +326,11 @@ class ClassSession:
 
     def _is_echo(self, text: str) -> bool:
         """Ignore transcripts that are just the teacher's own voice picked up by the mic."""
+        if self._check and self.state == State.LISTENING:
+            # A right answer often reuses the lesson's words, so only the check question itself counts here.
+            asked = set(re.findall(r"\w+", self._check["question"].lower()))
+            words = re.findall(r"\w+", text.lower())
+            return len(words) >= 3 and sum(w in asked for w in words) / len(words) > 0.7
         recent = [t["text"] for t in self.transcript[-3:] if t["who"] == "teacher_ai"]
         return len(text.split()) >= 3 and any(overlap(text, r) > 0.7 for r in recent)
 
@@ -267,7 +347,7 @@ class ClassSession:
             self._background.add(triage)            # keep a reference so it always finishes
             triage.add_done_callback(self._background.discard)
         if self._is_echo(text):
-            self.log("session", "echo_ignored", {"text": text[:80]})
+            self.log("session", "echo_ignored", {"text": Private(text[:80])})
             return
         if self.state in (State.TEACHING, State.ANSWERING, State.THINKING):
             await self.on_barge_in()       # transcript arrived without a VAD event
@@ -279,13 +359,13 @@ class ClassSession:
                                     "private": fw.kind == "safeguarding"})
             await self.send_console({"type": "transcript", "who": "Student", "text": text})
             self.log("firewall", "classify", {"kind": fw.kind, "text": "[withheld]" if fw.kind == "safeguarding"
-                                              else text[:200]})
+                                              else Private(text[:200])})
 
             if fw.kind == "empty":
                 await self._continue_lesson()
                 return
-            if self.mode == "check" and fw.kind in ("question", "confusion"):
-                await self._grade_check(text, fw)
+            if self._check and fw.kind == "question" and (grade_check(self._check, text) or not is_clarifying(text)):
+                await self._grade_check(text)
                 return
             if fw.kind in ("injection", "unsafe", "cheating", "safeguarding"):
                 await self._refuse(fw)
@@ -305,19 +385,18 @@ class ClassSession:
         self.log("safeguarding", "alert", {"alert_id": alert["alert_id"]})      # the words stay out of the log
         await self.send_console(alert)
 
-    async def _triage(self, text: str) -> bool:
-        concern = await self.triage.concern(text) is True
-        if concern:
+    async def _triage(self, text: str) -> str:
+        kind = await self.triage.screen(text)
+        if kind == "safeguarding":
             await self._raise_alert(text)
-        return concern
+        return kind
 
     async def on_lost_button(self):
         async with self._lock:
             need = self.confusion.add("button")
             await self.send_console({"type": "signal", "signal": "lost", "score": round(self.confusion.score, 2)})
             if need and self.state in (State.TEACHING, State.LISTENING):
-                self._after_speech.clear()
-                await self.send_class({"type": "stop_speaking"})
+                await self._halt("As I was saying, ")
                 await self.set_state(State.LISTENING)
                 await self._reexplain("I'm lost")
 
@@ -338,8 +417,8 @@ class ClassSession:
         idx = self.cursor.segment if started else max(self.cursor.segment - 1, 0)
         seg = segs[min(idx, len(segs) - 1)]
         alt = self.lesson.alternatives.get(seg.id)
-        await self.set_state(State.ANSWERING)
         if alt:
+            await self.set_state(State.ANSWERING)
             self.log("policy", "release", {"tier": 0, "kind": "alternative", "segment": seg.id})
             await self.board(self.whiteboard.render(alt.get("board", [])))
             sentences = split_sentences("Let me show you another way. " + alt["say"])
@@ -362,22 +441,21 @@ class ClassSession:
         await self.speak(sentences[0], source, then=next_one, gesture=gesture)
 
     async def _resume_after_answer(self):
-        self.mode = "lesson"
         await self.speak("Let's carry on.", "system", then=self._continue_lesson)
 
-    async def _grade_check(self, text: str, fw):
-        check = getattr(self, "_active_check", {})
-        self.mode = "lesson"
-        await self.set_state(State.ANSWERING)
+    async def _grade_check(self, text: str):
+        check, self._check = self._check, None
         if grade_check(check, text):
+            await self.set_state(State.ANSWERING)
             self.log("assessment", "check", {"correct": True})
             await self.speak(check.get("praise", "Yes, exactly right. Great work."), "lesson",
                              then=self._continue_lesson, gesture="nod")
         else:
-            self.log("assessment", "check", {"correct": False, "reply": text[:80]})
+            self.log("assessment", "check", {"correct": False, "reply": Private(text[:80])})
             if self.confusion.add("wrong", text):
                 await self._reexplain(text)
             else:
+                await self.set_state(State.ANSWERING)
                 await self.speak(check.get("hint", "Not quite. Have another look at the board."), "lesson",
                                  then=self._continue_lesson, gesture="explain")
 
@@ -387,23 +465,27 @@ class ClassSession:
             cand = await self.dialogue.answer(question, self._current_context())
             commands = self.whiteboard.render(cand.get("board", []))
             verdict = await self.verifier.check(cand["say"], commands, question)
-            if triage is not None and await asyncio.shield(triage):     # the model saw a disclosure in the question
+            kind = await asyncio.shield(triage) if triage is not None else "ok"
+            if kind != "ok":                    # the model saw what the word patterns missed
                 async with self._lock:
                     if self.state == State.THINKING:
-                        await self._refuse(firewall.FirewallResult("safeguarding", question))
+                        await self._refuse(firewall.FirewallResult(kind, question))
                 return
             decision = decide("generated", verdict, fw, self.policy)
             if cand.get("needs_teacher") or not cand["say"]:
                 decision = type(decision)(2, "hold", "agent asked for the teacher")
-            self.log("verifier", "verdict", {"question": question[:200], "say": cand["say"][:300],
-                                             **verdict.as_dict()})
+            self.log("verifier", "verdict", {"private": Private({"question": question[:200], "say": cand["say"][:300],
+                                                                 **verdict.as_dict()}),
+                                             "grounding": round(verdict.grounding, 3),
+                                             "supported": verdict.supported, "math_ok": verdict.math_ok})
             self.log("policy", "release", {"tier": decision.tier, "action": decision.action,
-                                           "reason": decision.reason})
+                                           "reason": Private(decision.reason)})
             async with self._lock:
                 if self.state != State.THINKING:
                     return   # interrupted while thinking
                 if decision.action == "show":
                     await self.set_state(State.ANSWERING)
+                    self.dialogue.remember(question, cand["say"])
                     await self.board(commands)
                     await self._speak_chain(split_sentences(cand["say"]), "answer", self._resume_after_answer,
                                             gesture="explain" if commands else "talk")
@@ -417,10 +499,10 @@ class ClassSession:
                     await self.speak("Good question. Let me check that with your teacher, and we'll come back to it.",
                                      "system", then=self._continue_lesson, gesture="nod")
         except asyncio.CancelledError:
-            self.log("session", "answer_cancelled", {"question": question[:120]})
+            self.log("session", "answer_cancelled", {"question": Private(question[:120])})
             raise
         except Exception as exc:
-            self.log("session", "answer_error", {"error": str(exc)[:300]})
+            self.log("session", "answer_error", {"error": type(exc).__name__, "message": Private(str(exc)[:300])})
             async with self._lock:
                 if self.state == State.THINKING:
                     await self.set_state(State.ANSWERING)
@@ -430,29 +512,26 @@ class ClassSession:
     async def teacher(self, command: str, hold_id: str = "", text: str = ""):
         async with self._lock:
             self.log("teacher", f"console.{command}", {"hold_id": hold_id})
-            if command == "pause" and self.state not in (State.ENDED, State.IDLE):
-                self._cancel_task()
-                self._cancel_barge_timer()
-                self._after_speech.clear()
-                if self._speaking and self._speaking["source"] == "lesson":
-                    self._resume_prefix = "Right, where were we. "
-                self._speaking = None
-                await self.send_class({"type": "stop_speaking"})
+            live = self.state not in (State.IDLE, State.ENDED)
+            if command == "pause" and live and self.state != State.PAUSED:
+                await self._halt("Right, where were we. ")
                 await self.set_state(State.PAUSED)
             elif command == "resume" and self.state == State.PAUSED:
                 await self._continue_lesson()
-            elif command == "skip":
-                self.cursor = Cursor(self.cursor.segment + 1, 0)
-                self._after_speech.clear()
-                await self.send_class({"type": "stop_speaking"})
-                await self._continue_lesson()
-            elif command == "stop":
-                self._cancel_task()
-                self._cancel_barge_timer()
-                self._after_speech.clear()
-                await self.send_class({"type": "stop_speaking"})
+            elif command == "skip" and live:
+                if self._delivering in self._pending_interjections:
+                    self._pending_interjections.remove(self._delivering)       # skip what is being said
+                if not self._check:             # an open check already sits between segments
+                    self.cursor = Cursor(self.cursor.segment + 1, 0)
+                self._check = None
+                await self._halt("")
+                self._resume_prefix = ""
+                if self.state != State.PAUSED:          # while paused, only the place in the lesson moves
+                    await self._continue_lesson()
+            elif command == "stop" and self.state != State.ENDED:
+                await self._halt("")
                 await self.set_state(State.ENDED)
-                await self.send_console({"type": "summary", "summary": self.summary()})
+                await self._report()
             elif command in ("approve", "reject") and hold_id in self.holds:
                 hold = self.holds.pop(hold_id)
                 if command == "approve":

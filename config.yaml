@@ -15,9 +15,12 @@ llm:
   temperature: 0.3
 
 speech:
-  # browser : Web Speech API recognition + speechSynthesis (Chrome/Edge). Zero setup.
+  # browser : on-device recognition and voices built into the browser (Chrome or Edge 139+). Zero setup.
   # server  : faster-whisper ASR + Piper TTS on the edge computer (classroom deployment).
   mode: browser
+  # Leave this false for classes. true lets the browser send student audio, and text for online voices, to its
+  # cloud service when nothing on-device is available.
+  allow_cloud_speech: false
   barge_timeout_s: 6.0          # resume the lesson if an interruption produces no words
   echo_guard: true              # ignore transcripts that match the teacher's own speech
   browser_vad:
@@ -34,3 +37,4 @@ control:
 
 audit:
   path: data/audit.jsonl
+  retention_days: 30            # after this, student words in the log become unreadable for good

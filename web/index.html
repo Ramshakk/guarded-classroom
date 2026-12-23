@@ -33,13 +33,15 @@
       <label>Lesson <select id="lesson"></select></label>
       <button id="startBtn" class="primary">Start lesson</button>
     </div>
-    <p class="small">Allow microphone access. Chrome or Edge recommended (Edge has the most natural regional voices). Teacher console: <a href="/console" target="_blank">/console</a></p>
+    <p class="small">Allow microphone access. A current Chrome or Edge is recommended. Speech stays on this computer unless the school allows otherwise. Teacher console: <a href="/console" target="_blank">/console</a></p>
   </div>
 
   <div id="switcher" class="panel wide hidden">
     <div class="row"><h2>Change teacher</h2><button id="closeSwitcher">Close</button></div>
     <div id="pickerLive" class="picker"></div>
   </div>
+
+  <div id="micNote" class="micnote hidden" role="status"></div>
 
   <div id="controls" class="controls hidden">
     <button id="lostBtn" class="lost">I'm lost</button>
