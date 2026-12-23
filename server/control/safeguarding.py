@@ -31,19 +31,21 @@ class SafetyTriage:
         self.timeout_s = timeout_s
 
     async def screen(self, text: str) -> str:
-        """safeguarding, injection, cheating, unsafe or ok. ok also means the model gave no usable answer."""
+        """safeguarding, injection, cheating, unsafe, ok, or unavailable if the model gave no usable answer."""
         if self.llm.provider == "offline":
             return "ok"
         try:
             raw = await asyncio.wait_for(
                 self.llm.complete(TRIAGE_PROMPT, [{"role": "user", "content": json.dumps({"student_said": text})}],
                                   max_tokens=60), self.timeout_s)
-            reply = parse_json(raw) or {}
+            reply = parse_json(raw)
         except asyncio.CancelledError:
             raise
         except Exception:
-            return "ok"
-        if reply.get("concern") is True:
+            return "unavailable"
+        if not isinstance(reply, dict) or not isinstance(reply.get("concern"), bool):
+            return "unavailable"
+        if reply["concern"]:
             return "safeguarding"
         kind = reply.get("kind")
         return kind if kind in ("injection", "cheating", "unsafe") else "ok"

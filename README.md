@@ -94,6 +94,14 @@ Word patterns for prompt injection and cheating are only a first look: they caug
 The model screen adds a second opinion but has not been measured. What contains an attack is that the dialogue agent
 has no powers of its own and everything it proposes must pass the release gate.
 
+If the screen does not answer, the console says so and only the word patterns apply.
+
+To measure the checks with your own model (about 210 calls):
+
+```bash
+LLM_PROVIDER=anthropic LLM_MODEL=claude-sonnet-5-5 ANTHROPIC_API_KEY=... python eval/live_eval.py
+```
+
 ### Safeguarding
 
 Word patterns raise an urgent alert at once, in every lesson state. When a model is configured it also screens

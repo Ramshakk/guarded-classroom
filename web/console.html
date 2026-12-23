@@ -82,6 +82,7 @@ ws.onmessage = (ev) => {
     el("alerts").appendChild(d);
   }
   if (m.type === "alert_ack") document.getElementById(`alert-${m.alert_id}`)?.remove();
+  if (m.type === "notice") addLine(el("transcript"), `<strong>⚠ ${esc(m.text)}</strong>`, "line");
   if (m.type === "signal") addLine(el("transcript"), `<em>Student pressed "I'm lost" (confusion ${m.score})</em>`, "line");
   if (m.type === "hold") {
     if (el("holds").querySelector("p")) el("holds").innerHTML = "";

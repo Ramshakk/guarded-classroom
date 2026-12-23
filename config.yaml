@@ -12,7 +12,8 @@ llm:
   # Env vars LLM_PROVIDER and LLM_MODEL override these two lines.
   provider: offline
   model: ""
-  temperature: 0.3
+  temperature: 0.3              # not sent to Anthropic: current Claude models reject it
+  effort: low                   # Anthropic only: low, medium or high. Use "" for models without it (Haiku 4.5)
 
 speech:
   # browser : on-device recognition and voices built into the browser (Chrome or Edge 139+). Zero setup.

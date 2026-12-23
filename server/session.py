@@ -389,6 +389,12 @@ class ClassSession:
         kind = await self.triage.screen(text)
         if kind == "safeguarding":
             await self._raise_alert(text)
+        elif kind == "unavailable":
+            # The word patterns and the release gate still apply, but the teacher must know the screen is down.
+            self.log("safeguarding", "screen.unavailable", {})
+            await self.send_console({"type": "notice", "text": "AI safety screening did not answer. "
+                                     "Only word patterns checked the last student message."})
+            return "ok"
         return kind
 
     async def on_lost_button(self):

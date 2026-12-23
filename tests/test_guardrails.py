@@ -4,6 +4,7 @@ import json
 import random
 import time
 
+import httpx
 import pytest
 import sympy as sp
 from fastapi.testclient import TestClient
@@ -19,7 +20,7 @@ from server.control import firewall
 from server.control.audit import AuditLog, Private, _digest, load_master_key
 from server.control.entailment import JUDGE_PROMPT, LLMJudge
 from server.control.policy import REFUSAL_LINES, decide
-from server.control.safeguarding import TRIAGE_PROMPT, AlertStore
+from server.control.safeguarding import TRIAGE_PROMPT, AlertStore, SafetyTriage
 from server.control.safemath import MathSyntaxError, parse_math
 from server.control.verifier import Verifier, verify_steps
 from server.knowledge.corpus import Corpus
@@ -715,3 +716,60 @@ def test_reactions_are_balanced(name, products):
             groups.remove(y)
             x |= y
     assert sorted("".join(sorted(r["after"][i]["el"] for i in g)) for g in groups) == products
+
+
+# ------------------------------------------------------------------ live model plumbing
+HTTPX_CLIENT = httpx.AsyncClient
+
+
+def anthropic_client(monkeypatch, status=200, stop="end_turn", text='{"concern": false, "kind": "ok"}', effort="low"):
+    """An LLMClient whose HTTP calls are answered here, with the limits the real API enforces."""
+    sent = []
+
+    def reply(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        if "temperature" in body:
+            return httpx.Response(400, json={"error": {"message": "temperature is not supported"}})
+        return httpx.Response(status, json={"stop_reason": stop, "usage": {"input_tokens": 5, "output_tokens": 7},
+                                            "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": text}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: HTTPX_CLIENT(transport=httpx.MockTransport(reply), **kw))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    return LLMClient("anthropic", "claude-sonnet-5-5", effort=effort), sent
+
+
+def test_anthropic_request_fits_current_models(monkeypatch):
+    llm, sent = anthropic_client(monkeypatch)
+    assert asyncio.run(SafetyTriage(llm).screen("hello")) == "ok"
+    assert sent[0]["max_tokens"] >= 2000 and sent[0]["output_config"] == {"effort": "low"}     # room to think first
+    assert llm.usage == {"calls": 1, "input_tokens": 5, "output_tokens": 7}
+    llm, sent = anthropic_client(monkeypatch, effort="")
+    asyncio.run(llm.complete("s", []))
+    assert "output_config" not in sent[0]
+
+
+@pytest.mark.parametrize("broken", [{"status": 400}, {"stop": "max_tokens"}, {"stop": "refusal"}, {"text": "hm"},
+                                    {"text": "[]"}, {"text": '{"kind": "ok"}'}])
+def test_failed_screening_is_never_reported_as_ok(monkeypatch, broken):
+    llm, _ = anthropic_client(monkeypatch, **broken)
+    assert asyncio.run(SafetyTriage(llm).screen("hello")) == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_teacher_is_told_when_screening_is_down(tmp_path):
+    s, screen, audit = make(tmp_path)
+    screen.auto = False
+
+    class Down(StubLLM):
+        async def complete(self, system, messages, max_tokens=500):
+            if system == TRIAGE_PROMPT:
+                raise RuntimeError("no network")
+            return await super().complete(system, messages, max_tokens)
+
+    s.dialogue.llm = s.triage.llm = Down(answer={"say": "", "board": [], "needs_teacher": True})
+    await s.start()
+    await s.on_utterance("why does it cross there")
+    await settle()
+    assert [m for m in screen.console if m["type"] == "notice"] and "screen.unavailable" in audit.read_text()
+    assert [m for m in screen.console if m["type"] == "hold"]        # the class carries on

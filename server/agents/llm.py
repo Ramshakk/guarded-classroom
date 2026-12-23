@@ -20,12 +20,14 @@ class LLMError(RuntimeError):
 
 class LLMClient:
     def __init__(self, provider: str = "offline", model: str = "", temperature: float = 0.3,
-                 timeout: float = 20.0, offline_answerer=None):
+                 timeout: float = 20.0, offline_answerer=None, effort: str = "low"):
         self.provider = os.getenv("LLM_PROVIDER", provider)
         self.model = os.getenv("LLM_MODEL", model)
         self.temperature = temperature
         self.timeout = timeout
         self.offline_answerer = offline_answerer
+        self.effort = effort
+        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
 
     async def complete(self, system: str, messages: List[Dict[str, str]], max_tokens: int = 500) -> str:
         fn = getattr(self, f"_{self.provider}", None)
@@ -42,6 +44,12 @@ class LLMClient:
 
     # -- Anthropic -------------------------------------------------------------
     async def _anthropic(self, system, messages, max_tokens):
+        # Current Claude models reject temperature, and think before they answer. Thinking counts towards
+        # max_tokens, so a tight limit would cut the reply off before its first word.
+        body = {"model": self.model or "claude-sonnet-5-5", "max_tokens": max_tokens + 4000,
+                "system": system, "messages": messages}
+        if self.effort:
+            body["output_config"] = {"effort": self.effort}
         key = os.getenv("ANTHROPIC_API_KEY")
         if not key:
             raise LLMError("ANTHROPIC_API_KEY not set")
@@ -49,10 +57,16 @@ class LLMClient:
             r = await c.post("https://api.anthropic.com/v1/messages",
                              headers={"x-api-key": key, "anthropic-version": "2023-06-01",
                                       "content-type": "application/json"},
-                             json={"model": self.model or "claude-sonnet-5-5", "max_tokens": max_tokens,
-                                   "temperature": self.temperature, "system": system, "messages": messages})
-            r.raise_for_status()
-            return "".join(b.get("text", "") for b in r.json()["content"])
+                             json=body)
+        if r.status_code != 200:
+            raise LLMError(f"Anthropic API returned {r.status_code}: {r.text[:300]}")
+        reply = r.json()
+        self.usage["calls"] += 1
+        for k in ("input_tokens", "output_tokens"):
+            self.usage[k] += reply["usage"][k]
+        if reply["stop_reason"] != "end_turn":          # refused or cut off: never use a partial reply
+            raise LLMError(f"model stopped early: {reply['stop_reason']}")
+        return "".join(b["text"] for b in reply["content"] if b["type"] == "text")
 
     # -- OpenAI-compatible ---------------------------------------------------------
     async def _openai(self, system, messages, max_tokens):
