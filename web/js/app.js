@@ -67,6 +67,11 @@ const speech = new Speech({
   onUtterance: (text) => { showHeard(text); send({ type: "utterance", text, final: true }); },
   onInterim: (text) => showHeard(text + "…"),
   onSpeechDone: (id) => send({ type: "speech_done", id }),
+  onMicStatus: (text, off) => {
+    $("micNote").textContent = text;
+    $("micNote").classList.toggle("hidden", !text);
+    if (off) { $("micBtn").textContent = "Mic off"; $("micBtn").classList.add("off"); $("micBtn").disabled = true; }
+  },
   sendAudio: (buf) => ws.readyState === 1 && ws.send(buf),
 });
 speechSynthesis.onvoiceschanged = () => speech._pickVoice();
@@ -93,6 +98,7 @@ ws.onmessage = (ev) => {
       break;
     case "stop_speaking": speech.stop(true); break;
     case "board": board.apply(msg.commands); break;
+    case "error": $("micNote").textContent = msg.text; $("micNote").classList.remove("hidden"); break;
     case "gesture": avatar && avatar.setGesture(msg.name); break;
     case "state":
       statusEl.textContent = { TEACHING: "Teaching", LISTENING: "Listening…", THINKING: "Thinking…", ANSWERING: "Answering",
@@ -107,8 +113,9 @@ ws.onmessage = (ev) => {
 $("startBtn").onclick = async () => {
   $("start").classList.add("hidden");
   $("controls").classList.remove("hidden");
-  try { await speech.startMic(); } catch (e) { console.warn("mic unavailable:", e); $("micBtn").classList.add("off"); }
+  // the lesson does not wait for a speech download
   send({ type: "start", lesson: $("lesson").value, teacher: selected.id });
+  try { await speech.startMic(); } catch (e) { console.warn("mic unavailable:", e); $("micBtn").textContent = "Mic off"; $("micBtn").classList.add("off"); }
 };
 $("lostBtn").onclick = () => send({ type: "lost" });
 $("micBtn").onclick = () => {

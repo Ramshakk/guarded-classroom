@@ -17,7 +17,7 @@
     button { font: inherit; border: 0; border-radius: 10px; padding: 10px 14px; cursor: pointer; font-weight: 600; background: #e2e8f0; }
     .stop { background: #dc2626; color: #fff; font-size: 16px; padding: 12px 22px; }
     .ok { background: #16a34a; color: #fff; } .no { background: #f87171; color: #fff; }
-    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    .controls { position: static; transform: none; padding: 0; background: none; backdrop-filter: none; display: flex; gap: 8px; flex-wrap: wrap; }
     #transcript, #audit { height: 46vh; overflow-y: auto; font-size: 14px; }
     .line { padding: 6px 0; border-bottom: 1px solid #f1f5f9; }
     .who { font-weight: 600; margin-right: 6px; }
@@ -75,15 +75,22 @@ ws.onmessage = (ev) => {
   if (m.type === "session") el("title").textContent = `Teacher console · ${m.lesson}`;
   if (m.type === "state") el("state").textContent = m.state;
   if (m.type === "transcript") addLine(el("transcript"), `<span class="who">${esc(m.who)}</span>${esc(m.text)}`, `line ${m.who.split(" ")[0]}`);
-  if (m.type === "alert") addLine(el("alerts"), `⚠ ${esc(m.text)}<br><small>"${esc(m.utterance)}"</small>`, "alert");
+  if (m.type === "alert" && !document.getElementById(`alert-${m.alert_id}`)) {
+    const d = document.createElement("div"); d.className = "alert"; d.id = `alert-${m.alert_id}`;
+    d.innerHTML = `⚠ ${esc(m.text)}<br><small>${new Date(m.t * 1000).toLocaleTimeString()} "${esc(m.utterance)}"</small><br><br><button>I am dealing with this</button>`;
+    d.querySelector("button").onclick = () => send({ type: "ack_alert", alert_id: m.alert_id });
+    el("alerts").appendChild(d);
+  }
+  if (m.type === "alert_ack") document.getElementById(`alert-${m.alert_id}`)?.remove();
+  if (m.type === "notice") addLine(el("transcript"), `<strong>⚠ ${esc(m.text)}</strong>`, "line");
   if (m.type === "signal") addLine(el("transcript"), `<em>Student pressed "I'm lost" (confusion ${m.score})</em>`, "line");
   if (m.type === "hold") {
     if (el("holds").querySelector("p")) el("holds").innerHTML = "";
     const d = document.createElement("div"); d.className = "hold"; d.id = `hold-${m.hold_id}`;
     d.innerHTML = `<b>Question:</b> ${esc(m.question)}<br><b>Draft answer:</b> ${esc(m.say || "(none)")}<br>
       <small>Held because: ${esc(m.reason)}</small><br><br>
-      <button class="ok">Approve: say it</button> <button class="no">Reject: I'll answer</button>`;
-    d.querySelector(".ok").onclick = () => { send({ type: "approve", hold_id: m.hold_id }); d.remove(); };
+      ${m.say ? '<button class="ok">Approve: say it</button>' : ""} <button class="no">Reject: I'll answer</button>`;
+    if (m.say) d.querySelector(".ok").onclick = () => { send({ type: "approve", hold_id: m.hold_id }); d.remove(); };
     d.querySelector(".no").onclick = () => { send({ type: "reject", hold_id: m.hold_id }); d.remove(); };
     el("holds").appendChild(d);
   }

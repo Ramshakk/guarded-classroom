@@ -1,8 +1,8 @@
 """Risk-tiered release policy.
 
 Tier 0  teacher-approved lesson assets from the cache        -> show
-Tier 1  new content, grounded, on objective, all checks pass  -> show and log
-Tier 2  low grounding, off objective or uncertain             -> hold for the teacher
+Tier 1  new content, every claim supported, all checks pass   -> show and log
+Tier 2  unsupported, off objective or could not be checked    -> hold for the teacher
 Tier 3  unsafe, safeguarding, injection or cheating requests  -> refuse, redirect, flag
 """
 from dataclasses import dataclass
@@ -37,6 +37,10 @@ def decide(source: str, verdict: Optional[Verdict], firewall: Optional[FirewallR
         return Decision(3, "refuse", "failed age filter")
     if verdict.math_ok is False:
         return Decision(2, "hold", "maths check failed: " + "; ".join(verdict.issues))
+    if verdict.unchecked:
+        return Decision(2, "hold", "could not check the board: " + "; ".join(verdict.unchecked))
+    if not verdict.supported:
+        return Decision(2, "hold", "; ".join(verdict.issues) or "not supported by the notes")
     if verdict.grounding < cfg.min_grounding:
         return Decision(2, "hold", f"grounding {verdict.grounding:.2f} below {cfg.min_grounding}")
     if verdict.on_objective < cfg.min_on_objective:

@@ -5,6 +5,7 @@ only. Unknown or failing requests are dropped and audited, never drawn.
 """
 from typing import Any, Dict, List
 
+from ..control.audit import Private
 from ..control.identities import WHITEBOARD, ToolPermissionError
 
 
@@ -26,6 +27,7 @@ class WhiteboardAgent:
             except ToolPermissionError:
                 continue
             except Exception as exc:  # bad arguments: drop, don't draw something wrong
-                self.audit.write(self.identity.name, "tool.error", {"tool": tool, "error": str(exc)[:200]},
+                self.audit.write(self.identity.name, "tool.error", {"tool": tool, "error": type(exc).__name__,
+                                                                          "message": Private(str(exc)[:200])},
                                  self.session_id)
         return commands

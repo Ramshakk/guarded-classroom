@@ -56,6 +56,15 @@ def numbers_in(text: str) -> List[str]:
     return re.findall(r"-?\d+(?:\.\d+)?", t)
 
 
+def is_clarifying(text: str) -> bool:
+    """A question about the check ('what does alkaline mean') rather than an attempt ('is it oxygen?')."""
+    t = text.strip().lower()
+    if re.match(r"(why|how|what (does|do|did|is meant)|what'?s (a|an|the)|when|where|who)\b", t):
+        return True
+    asks = re.match(r"(what|which|can|could|do|does|did|should|will|would)\b", t)
+    return bool(asks) and not numbers_in(t)
+
+
 def grade_check(check: Dict[str, Any], reply: str) -> bool:
     expected = sorted(str(a) for a in check.get("answer", []))
     got = sorted(set(numbers_in(reply)))

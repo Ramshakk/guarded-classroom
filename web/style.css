@@ -49,6 +49,8 @@ button.off { background: #fecaca; }
 }
 .controls input { width: min(420px, 40vw); padding: 10px 12px; border-radius: 10px; border: 0; font-size: 15px; }
 
+.micnote { position: fixed; right: 18px; top: 18px; max-width: 320px; padding: 8px 14px; border-radius: 12px; background: rgba(15, 23, 42, .75); color: #fff; font-size: 14px; }
+
 /* ---------- teacher picker ---------- */
 .panel.wide { width: min(980px, 94vw); max-height: 92vh; overflow-y: auto; }
 .panel h2 { margin: 0; font-size: 20px; }

@@ -7,17 +7,25 @@ llm:
   # offline   : no network, answers from the lesson FAQ and notes (demo/testing)
   # anthropic : set ANTHROPIC_API_KEY
   # openai    : set OPENAI_API_KEY and model (any OpenAI-compatible endpoint via OPENAI_BASE_URL)
+  # nvidia    : set NVIDIA_API_KEY and a model from build.nvidia.com (free tier: development only)
   # bedrock   : set AWS credentials, AWS_REGION and a Bedrock model id
   # ollama    : local models, OLLAMA_URL
   # Env vars LLM_PROVIDER and LLM_MODEL override these two lines.
   provider: offline
   model: ""
-  temperature: 0.3
+  temperature: 0.3              # not sent to Anthropic: current Claude models reject it
+  effort: low                   # Anthropic only: low, medium or high. Use "" for models without it (Haiku 4.5)
+  # nvidia only, for models that can switch thinking off: which calls think before they reply.
+  # judge = only the fact check (recommended), all = every call (slow), none = fastest, but let a false answer through.
+  thinking: judge
 
 speech:
-  # browser : Web Speech API recognition + speechSynthesis (Chrome/Edge). Zero setup.
+  # browser : on-device recognition and voices built into the browser (Chrome or Edge 139+). Zero setup.
   # server  : faster-whisper ASR + Piper TTS on the edge computer (classroom deployment).
   mode: browser
+  # Leave this false for classes. true lets the browser send student audio, and text for online voices, to its
+  # cloud service when nothing on-device is available.
+  allow_cloud_speech: false
   barge_timeout_s: 6.0          # resume the lesson if an interruption produces no words
   echo_guard: true              # ignore transcripts that match the teacher's own speech
   browser_vad:
@@ -34,3 +42,4 @@ control:
 
 audit:
   path: data/audit.jsonl
+  retention_days: 30            # after this, student words in the log become unreadable for good
