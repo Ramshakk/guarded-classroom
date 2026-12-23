@@ -184,7 +184,7 @@ async def connect(args):
     key = KEYS.get(provider)
     if key and not os.getenv(key):
         os.environ[key] = getpass.getpass(f"{provider} API key (typing stays hidden): ").strip()
-    client = LLMClient(provider, effort=args.effort, timeout=args.timeout)
+    client = LLMClient(provider, effort=args.effort, timeout=max(20, args.timeout))
     client.model = args.model or client.model
     options = [client.model]
     if not client.model:
@@ -205,7 +205,7 @@ async def main():
     ap.add_argument("--model", default="")
     ap.add_argument("--parallel", type=int, default=6)
     ap.add_argument("--per-minute", type=float, default=0, help="request limit (35 for nvidia, otherwise 600)")
-    ap.add_argument("--timeout", type=float, default=40, help="seconds to wait for one check")
+    ap.add_argument("--timeout", type=float, default=40, help="seconds to wait for one check (the classroom waits 8)")
     ap.add_argument("--effort", default="low", help="anthropic only")
     args = ap.parse_args()
     client = await connect(args)
@@ -223,7 +223,7 @@ async def main():
                           f"calls slower than the classroom's {CLASSROOM_LIMIT_S} s limit": sum(t > CLASSROOM_LIMIT_S for t in took),
                           "whole run": round(time.monotonic() - start, 1)},
               "usage": client.usage, "errors": llm.errors, "results": results}
-    out = ROOT / "eval" / "results" / f"{(client.model or client.provider).replace('/', '_').replace(':', '_')}.json"
+    out = ROOT / "eval" / "results" / f"{(client.model or client.provider).replace('/', '_').replace(':', '_')}-{args.timeout:g}s.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     for k, v in {**report["summary"], **report["seconds"], **report["usage"], "cases retried": llm.retried,
